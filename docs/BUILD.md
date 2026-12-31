@@ -101,3 +101,5 @@ The separate Remote client ZIP comes from the same staged folder:
 ```powershell
 python -I package\client-zip.py dist\stage\TwinPort TwinPort-Remote-Client-X.Y.Z-win64.zip
 ```
+
+The `Build co-op update` workflow also builds the Remote client from its pinned Python dependencies and attaches a separate `TwinPort-Remote-Client-1.1.0-win64.zip` to the prerelease. It is not included inside `TwinPort-update.zip`.

@@ -1,4 +1,4 @@
-TwinPort Remote client 0.9.0 - join a friend's game as player 2
+TwinPort Remote client 1.1.0 - join a friend's game as player 2
 ======================================================================
 (Français plus bas)
 
@@ -29,7 +29,7 @@ read only then.
 Good to know
 - The window is in English, or in French when Windows is in French.
 - You hear the host's game and feel your own character's vibration. The host
-  needs TwinPort 0.9.0 for both.
+  needs TwinPort 1.1.0 for both.
 - 1280x720 picture; one remote player, always player 2.
 - Experimental: tested on one PC so far, not between two PCs.
 - Game not found? Same network on both PCs, network set to "Private" in
@@ -37,7 +37,7 @@ Good to know
   (192.168.x.x) in the second box, with an invitation.
 - Forget the hosts: delete the folder %LOCALAPPDATA%\TwinPort Labs.
 
-Full guide: https://github.com/tadikwa/twinport/blob/v0.9.0/docs/REMOTE.md
+Full guide: https://github.com/real-luke/twinport-continued/blob/main/docs/REMOTE.md
 
 
 FRANÇAIS
@@ -69,7 +69,7 @@ au premier plan : la manette n'est lue que dans ce cas.
 
 À savoir
 - Le son du jeu de l'hôte et les vibrations de votre personnage arrivent
-  jusqu'à vous. Il faut TwinPort 0.9.0 chez l'hôte pour les deux.
+  jusqu'à vous. Il faut TwinPort 1.1.0 chez l'hôte pour les deux.
 - Image en 1280x720 ; un seul joueur distant, toujours le joueur 2.
 - Expérimental : essayé sur un seul PC, pas encore entre deux PC.
 - Partie introuvable ? Même réseau sur les deux PC, réseau « Privé » dans
@@ -83,6 +83,6 @@ LICENCES
 TwinPortClient.exe: TwinPort code under MIT (LICENSE.txt), packed with Python
 and the components listed in THIRD_PARTY_NOTICES.md ("TwinPort Remote client");
 their texts are in licenses\. The bundled FFmpeg libraries are GPL-2.0-or-later.
-Complete sources: TwinPort-0.9.0-source.zip on the release page.
+Source: https://github.com/real-luke/twinport-continued/tree/main/labs/remote
 TwinPort is not made by the VODKA authors and is not affiliated with or endorsed
 by Rockstar Games or Take-Two Interactive. It contains no game file.
