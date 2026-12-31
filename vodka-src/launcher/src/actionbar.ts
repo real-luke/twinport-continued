@@ -1,11 +1,13 @@
 import { graphicsPresets, matchesPreset } from './graphics-presets'
-import { gameFileWarning, graphicsSummary } from './pages/play'
-import { icons, pathsReady } from './controls'
+import { gameFileWarning, graphicsSummary, playHeading } from './pages/play'
+import { icons, nativeBlocked, pathsReady } from './controls'
 import { firstRunPlayHint, firstRunReady } from './pages/first-run'
 import { listSeparator, t } from './i18n'
 import { updateShaderDrawer } from './pages/play'
 import { playWhenDone, shadersReady } from './preparation'
 import { el, formatDuration, tx } from './render'
+import { scene } from './scene'
+import { preparesShaders } from './shaderStats'
 import { state } from './state'
 import { esc } from './ui'
 import { updateMenu } from './updates'
@@ -34,13 +36,68 @@ function actionbar(): string {
       <button type="button" class="btn primary" id="launch-more" popovertarget="launch-menu" aria-label="${tx('More launch options')}" title="${tx('More launch options')}">${icons.chevron}</button>
       <div class="action-menu" popover id="launch-menu" role="group" aria-label="${tx('More launch options')}">
         <button type="button" data-process="play">${icons.play}<span id="launch-now">${tx('Play now (may stutter)')}</span></button>
+        <button type="button" data-action="native-play" id="native-play"${state.boot?.nativePlay ? '' : ' hidden disabled'}>${icons.play}${tx('Play native (Series X)')}</button>
         <button type="button" data-action="prepare-play" id="prepare-play">${icons.shaders}${tx('Prepare & play')}</button>
         <button type="button" data-process="shaders">${icons.shaders}${tx('Prepare shaders only')}</button>
         <button type="button" data-jump-settings="game">${icons.settings}${tx('Launch options')}</button>
+        <button type="button" data-tab="Multiplayer">${icons.multiplayer}${tx('Multiplayer')}</button>
         <button type="button" data-tab="Mods">${icons.mods}${tx('Mods')}</button>
       </div>
     </div>
   </footer>`
+}
+
+/** Play itself: the view with a large Play button on it. It mirrors the bar, which begins below it. */
+function home(): string {
+  return `<div class="home" id="home">
+    <div class="home-view" id="home-view">
+      ${scene()}
+      <button type="button" class="home-status" id="home-status" data-action="rail-status">
+        <strong id="home-title"></strong>
+        <span id="home-detail"></span>
+      </button>
+      <label class="home-after" id="home-after-label" hidden>
+        <input type="checkbox" id="home-after">${tx('Play when done')}
+      </label>
+      <div class="launch-group">
+        <button type="button" class="btn primary btn-launch" id="home-launch" data-action="topbar-launch" disabled></button>
+        <button type="button" class="btn primary" id="home-more" popovertarget="launch-menu" aria-label="${tx('More launch options')}" title="${tx('More launch options')}">${icons.chevron}</button>
+      </div>
+      <div class="shader-progress" id="home-progress" hidden></div>
+    </div>
+    <dl class="home-facts" id="home-facts"></dl>
+    <div class="home-foot">
+      <button type="button" class="rail-update-btn" id="home-version" popovertarget="update-menu"></button>
+      <span class="home-hint" id="home-hint"></span>
+    </div>
+  </div>`
+}
+
+/** Bring the large controls in line with the bar. */
+export function mirrorHome(): void {
+  const main = el<HTMLButtonElement>('topbar-launch'), launch = el<HTMLButtonElement>('home-launch')
+  const more = el<HTMLButtonElement>('launch-more'), homeMore = el<HTMLButtonElement>('home-more')
+  const progress = el('shader-progress'), homeProgress = el('home-progress')
+  const after = el<HTMLInputElement>('play-after'), homeAfter = el<HTMLInputElement>('home-after')
+  if (!main || !launch || !more || !homeMore || !progress || !homeProgress || !after || !homeAfter) return
+  if (launch.innerHTML !== main.innerHTML) launch.innerHTML = main.innerHTML
+  launch.className = main.className
+  launch.disabled = main.disabled
+  launch.title = main.title
+  homeMore.className = more.className
+  homeMore.disabled = more.disabled
+  homeMore.hidden = more.hidden
+  el('home-after-label')!.hidden = el('play-after-label')!.hidden
+  homeAfter.checked = after.checked
+  homeAfter.disabled = after.disabled
+  homeProgress.hidden = progress.hidden
+  if (progress.hidden) return
+  const copy = progress.cloneNode(true) as HTMLElement
+  for (const part of copy.querySelectorAll('[id]')) {
+    part.classList.add(part.id)
+    part.removeAttribute('id')
+  }
+  homeProgress.replaceChildren(...copy.childNodes)
 }
 
 /** What the launcher is doing, then the setup a Play click would use. */
@@ -57,8 +114,10 @@ function statusText(): [string, string] {
 function activityText(): string {
   if (state.stopping) return t('Stopping…')
   if (state.process?.active) {
+    if (state.process.waitingForGame && !state.process.preparing) return t('Starting…')
+    if (state.process.native) return t('Native game running')
     if (state.process.kind === 'profile') return t('NV Profile…')
-    if (state.process.kind === 'shaders') return t('Preparing shaders')
+    if (preparesShaders(state.process)) return t('Preparing shaders')
     const start = state.telemetry.startedAt
     return t('Running · {0}', start ? formatDuration(Date.now() - start) : '00:00')
   }
@@ -77,14 +136,24 @@ function activityText(): string {
   return state.starting ? t('Starting…') : ''
 }
 
+/** Play names the graphics card. Its facts already list the setup a click would use. */
+function homeText(): [string, string] {
+  if (state.pathStates.gameDir.detail === 'Checking…') return [t('Checking…'), '']
+  return activityText() || !firstRunReady() ? statusText() : playHeading()
+}
+
 function updateTopbarLiveChip(): void {
-  const status = el('foot-status')
-  if (!status) return
-  const [title, detail] = statusText()
-  status.hidden = false
-  status.title = detail || title
-  el('rail-status-text')!.textContent = title
-  el('rail-status-detail')!.textContent = detail.replace(/\d+×\d+/g, size => '⁦' + size + '⁩')
+  const show = (id: string, titleId: string, detailId: string, text: () => [string, string]) => {
+    const status = el(id)
+    if (!status) return
+    const [title, detail] = text()
+    status.hidden = false
+    status.title = detail || title
+    el(titleId)!.textContent = title
+    el(detailId)!.textContent = detail.replace(/\d+×\d+/g, size => '\u2066' + size + '\u2069')
+  }
+  show('foot-status', 'rail-status-text', 'rail-status-detail', statusText)
+  show('home-status', 'home-title', 'home-detail', homeText)
 }
 
 let focusAfterStart = false
@@ -97,8 +166,8 @@ function updateActionbar(): void {
   const main = el<HTMLButtonElement>('topbar-launch')
   if (!main) return
   const active = !!state.process?.active
-  const playing = active && state.process?.kind === 'play'
-  const preparing = active && state.process?.kind === 'shaders'
+  const preparing = preparesShaders(state.process)
+  const playing = active && !preparing && state.process?.kind === 'play'
   // The Play handler joins an automatic download. Manual installs own the files exclusively.
   const joining = state.starting && !!state.runtimeAuto?.active && !state.runtimeAuto.canceling
   const blocked = state.editingProfile || state.stopping || (!joining && (state.starting || state.runtimeBusy)) ||
@@ -118,21 +187,36 @@ function updateActionbar(): void {
   if (active) el('launch-menu')?.hidePopover()
   const now = el('launch-now')
   if (now) now.textContent = joining ? t('Play now') : shadersReady() ? t('Play') : t('Play now (may stutter)')
+  const native = el<HTMLButtonElement>('native-play')
+  if (native) {
+    native.hidden = !state.boot?.nativePlay
+    const why = nativeBlocked(state.hardware)
+    native.title = why ? t(why) : ''
+    native.disabled = !!why || !state.boot?.nativePlay || !!state.boot.platform?.importPath || blocked || active || state.modsBusy ||
+      (state.firstRunPending && state.boot.firstRun) || !!state.runtimeAuto?.active || state.pathStates.gameDir.state !== 'ok'
+  }
   el<HTMLButtonElement>('prepare-play')!.disabled = !!state.runtimeBusy || !!state.runtimeAuto?.active || blocked || active || !firstRunReady() || !pathsReady('shaders', state.pathStates)
   el('shader-progress')!.hidden = !preparing
-  el('play-after-label')!.hidden = !preparing
+  // Native starts the game by itself.
+  el('play-after-label')!.hidden = !preparing || state.process?.kind === 'play'
   const after = el<HTMLInputElement>('play-after')!
   after.checked = playWhenDone()
   after.disabled = !firstRunReady() || state.stopping
   // The launcher can receive the first process event before or after start returns.
   if (focusAfterStart && preparing && !after.disabled) {
     focusAfterStart = false
-    if (document.activeElement === document.body || document.activeElement === more) after.focus()
+    const { activeElement } = document
+    const homeMore = el('home-more')
+    if (homeMore && activeElement === homeMore) mirrorHome()
+    if (activeElement === document.body || activeElement === more || (homeMore && activeElement === homeMore)) {
+      (activeElement === homeMore ? el('home-after')! : after).focus()
+    }
   } else if (!state.starting && !playWhenDone()) {
     focusAfterStart = false
   }
   updateTopbarLiveChip()
   if (preparing) updateShaderDrawer()
+  mirrorHome()
 }
 
-export { actionbar, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip }
+export { actionbar, home, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip }

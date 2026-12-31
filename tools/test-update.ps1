@@ -108,7 +108,7 @@ $elsewhere = (New-Item -ItemType Directory -Path (Join-Path $Work 'elsewhere')).
 $api = Join-Path $Work 'latest.json'
 
 # Version 1.0.0 installed, with the player's settings around it and two shipped files the player changed.
-$v1 = New-Package '1.0.0' 'exe one' '0.9.2' ([ordered]@{ 'vodka-coop.exe' = 'runner one'; 'shvi/plugins/story_probe.asi' = 'plugin one' }) `
+$v1 = New-Package '1.0.0' 'exe one' '1.1.5' ([ordered]@{ 'vodka-coop.exe' = 'runner one'; 'shvi/plugins/story_probe.asi' = 'plugin one' }) `
     @{ 'TwinPort/licenses/old/LICENSE' = 'old'; 'TwinPort/lang/it.ini' = '[launcher]' }
 foreach ($name in $v1.Keys) {
     $path = Join-Path $installed $name.Substring(9)

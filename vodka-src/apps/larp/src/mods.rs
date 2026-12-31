@@ -1,5 +1,5 @@
 //! Native mods: every `.dll` and `.asi` in the `mods` folder beside
-//! `vodka.exe` (and in `LARP_MODS_DIR`, when set) is loaded before the title
+//! `vodka-continued.exe` (and in `LARP_MODS_DIR`, when set) is loaded before the title
 //! starts. Ported from LarpCity's `apps/larp/src/mods.rs` (the `mods\`
 //! loader; its MFG Unlocker, `winmm.dll` and host-name parts are not part of
 //! this port). `LARP_NO_MODS=1` turns it off, and `LARP_MODS_DIR_ONLY=1`
@@ -16,6 +16,14 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+/// Set by the launcher's Play online button, the only start that loads FasterMP.
+const PLAY_ONLINE: &str = "VODKA_PLAY_ONLINE";
+
+/// Whether `path` is FasterMP, a multiplayer mod.
+fn is_fastermp(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| ["sixm.dll", "sixm_host.dll"].iter().any(|own| name.eq_ignore_ascii_case(own)))
+}
 
 /// Plugin hosts that load the `.asi` files beside them themselves.
 const ASI_HOSTS: &[&str] = &["vicehook.dll"];
@@ -235,8 +243,6 @@ pub fn load_mods() {
     load_with_reference(None);
 }
 
-/// A co-op run can opt into the original runner's mods directory. The
-/// launcher's optional extra folder keeps its normal priority.
 pub(crate) fn load_coop_mods(reference: &Path) {
     load_with_reference(Some(reference));
 }
@@ -246,6 +252,7 @@ fn load_with_reference(reference: Option<&Path>) {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
         return;
     }
+    let online = std::env::var(PLAY_ONLINE).is_ok_and(|v| v == "1");
     let folders: Vec<Vec<PathBuf>> = mod_dirs(reference)
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
@@ -254,6 +261,7 @@ fn load_with_reference(reference: Option<&Path>) {
                 .flatten()
                 .map(|e| e.path())
                 .filter(|p| p.is_file() && (has_ext(p, "dll") || has_ext(p, "asi")))
+                .filter(|p| online || !is_fastermp(p))
                 .filter(|p| {
                     if reference.is_none() {
                         return true;
@@ -292,8 +300,14 @@ fn load_with_reference(reference: Option<&Path>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModEvent, load_folders, mod_dirs_from};
-    use std::path::PathBuf;
+    use super::{ModEvent, is_fastermp, load_folders, mod_dirs_from};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn fastermp_is_known_by_its_two_files() {
+        assert!(["mods/Sixm.dll", "sixm_host.DLL"].iter().all(|p| is_fastermp(Path::new(p))));
+        assert!(!["mods/sixm.dll.txt", "sixm/menu.dll", "sixm2.dll"].iter().any(|p| is_fastermp(Path::new(p))));
+    }
 
     #[test]
     fn explicit_resolution_takes_precedence_over_ultrawide_options() {

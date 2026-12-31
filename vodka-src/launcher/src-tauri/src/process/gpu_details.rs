@@ -11,6 +11,14 @@ pub(super) const SWITCH: &str = "LARP_D3D12_DRED";
 /// Clean runs in a row after which the details go off again.
 const CLEAN_RUNS: u8 = 3;
 
+#[cfg(windows)]
+pub(super) fn requested(child: &Command) -> Option<std::ffi::OsString> {
+    match child.get_envs().find(|(key, _)| key.eq_ignore_ascii_case(SWITCH)) {
+        Some((_, value)) => value.map(OsStr::to_owned),
+        None => std::env::var_os(SWITCH),
+    }
+}
+
 fn file(base: &Path) -> PathBuf {
     base.join("gpu-details.txt")
 }
@@ -90,7 +98,7 @@ mod tests {
     use super::*;
 
     fn switch(launch: &config::LaunchOptions, base: &Path, kind: Kind, user: Option<&str>) -> Option<String> {
-        let mut child = Command::new("vodka.exe");
+        let mut child = Command::new("vodka-continued.exe");
         let on = apply(&mut child, kind, launch, base, user.map(OsStr::new));
         let value = child
             .get_envs()
@@ -145,7 +153,7 @@ mod tests {
         // Full details: the launch itself sets them, but not over a value
         // set by hand.
         let full = |launch: &config::LaunchOptions, user: Option<&str>| {
-            let mut child = Command::new("vodka.exe");
+            let mut child = Command::new("vodka-continued.exe");
             apply_full(&mut child, launch, user.map(OsStr::new));
             child.get_envs().map(|(key, value)| (key.to_owned(), value.map(OsStr::to_owned))).collect::<Vec<_>>()
         };

@@ -2,8 +2,8 @@ param(
     [ValidateSet('Solo', 'Coop')][string]$Mode,
     [ValidateSet('On', 'Off')][string]$ExternalMods,
     [string]$Vodka,
-    # Direct Play: vodka-launcher.exe --play starts the game with the saved settings, without its window
-    # (VODKA 0.9.2 and later; an open launcher of the same installation receives the request).
+    # Direct Play: vodka-continued-launcher.exe --play starts the game with the saved settings, without its window
+    # (VODKA 1.1.5 and later; an open launcher of the same installation receives the request).
     [switch]$Direct
 )
 . "$PSScriptRoot\common.ps1"
@@ -12,8 +12,8 @@ param(
 $target = (Resolve-Path -LiteralPath "$PSScriptRoot\..").ProviderPath
 $reference = Find-VodkaReference $target $Vodka
 $config = Find-VodkaConfig $reference
-$launcher = Join-Path $reference 'vodka-launcher.exe'
-$solo = Join-Path $reference 'vodka.exe'
+$launcher = Join-Path $reference 'vodka-continued-launcher.exe'
+$solo = Join-Path $reference 'vodka-continued.exe'
 $coop = Get-CoopCore $target $reference
 $preference = Join-Path (Split-Path -Parent $coop) 'coop-external-mods.txt'
 Assert-NormalDirectory $target

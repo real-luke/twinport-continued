@@ -1,3 +1,4 @@
+// VODKA Continued, 2026-12-27. Reuse skuzadev's controller speaker path (de3a1dfa, d958b287, 6dd7de21, a0bcfc07).
 //! `gameinput.dll`: input devices from the host. The title gets two: one
 //! gamepad and the keyboard, both connected from the start to the end.
 //!
@@ -31,8 +32,8 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
-mod coop_input;
 mod edge;
+mod coop_input;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod endpoint;
 mod engine_haptics;
@@ -49,6 +50,7 @@ mod seat;
 pub(crate) mod sticks;
 mod taps;
 mod touchpad;
+mod wheelpointer;
 pub(crate) use feedback::set_feedback_strength;
 use feedback::{Feedback, Motors};
 use remap::PadRemaps;
@@ -113,18 +115,14 @@ pub(crate) fn protagonist_uses_keyboard() -> bool {
     coop_input::Route::accepts_keyboard(coop_input::route())
 }
 
-/// The player on the pad `slot` pauses the title (TwinPort).
-pub fn coop_pause(slot: u32) {
-    coop_input::pause(slot);
-}
-
 pub fn prepare_local_coop_input() -> bool {
     coop_input::active()
 }
-
 mod script;
 mod sdl;
 mod speaker;
+#[cfg(test)]
+use larp_game::settings as speaker_settings;
 mod stats;
 
 /// The documented errors.
@@ -203,12 +201,28 @@ struct PadState {
 }
 
 impl PadState {
+    /// Whether the right stick is held off its rest.
+    fn right_stick_active(&self) -> bool {
+        self.right_x.abs() > 0.25 || self.right_y.abs() > 0.25
+    }
+
     /// Whether anything on the pad is pressed or held off its rest.
     fn pressed(&self) -> bool {
         self.buttons != 0
-            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
+            || self.right_stick_active()
+            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y]
                 .iter()
                 .any(|v| v.abs() > 0.25)
+    }
+
+    /// The d-pad and stick directions held, a bit each.
+    fn directions(&self) -> u32 {
+        let axis = |v: f32, low: u32| if v < 0.0 { low } else if v > 0.0 { low << 1 } else { 0 };
+        self.buttons & (UP | DOWN | LEFT | RIGHT)
+            | axis(self.left_x, 1 << 16)
+            | axis(self.left_y, 1 << 18)
+            | axis(self.right_x, 1 << 20)
+            | axis(self.right_y, 1 << 22)
     }
 }
 
@@ -285,19 +299,6 @@ pub fn install_dualsense_triggers(hash: &str) {
     }
     #[cfg(not(windows))]
     let _ = hash;
-}
-
-/// Stops rumble and releases DualSense adaptive triggers on all open
-/// PlayStation pads (larpcity/larp#875); `true` when a pad was told to.
-pub fn stop_playstation_rumble() -> bool {
-    #[cfg(windows)]
-    {
-        playstation::stop_rumble()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
 }
 
 /// Releases DualSense adaptive triggers, stops rumble on PlayStation pads and
@@ -676,6 +677,10 @@ trait Source: Send {
     fn pad_is_playstation(&self, _slot: usize) -> bool {
         false
     }
+    /// Whether the host backend can drive trigger motors on compatible pads.
+    fn trigger_rumble(&self) -> bool {
+        false
+    }
     /// Overlay the script after sampling host activity. Report its own B even during overlap.
     fn apply_script(&mut self, _slot_zero: &mut Option<PadState>) -> bool {
         false
@@ -772,8 +777,13 @@ pub(crate) fn set_first_person_key(vk: u8) {
     }
 }
 
+/// F1, F2 and F3 belong to the path tracing in a run that has it.
+pub(crate) fn path_tracing_key(vk: u8) -> bool {
+    matches!(vk, 0x70..=0x72) && larp_gpu::path_tracing::there()
+}
+
 pub(crate) fn shortcut(vk: u8) -> bool {
-    vk != 0 && (vk == menu_key() || vk == FIRST_PERSON_KEY.load(Ordering::Relaxed) || is_perf_key(vk))
+    vk != 0 && (path_tracing_key(vk) || vk == menu_key() || vk == FIRST_PERSON_KEY.load(Ordering::Relaxed) || is_perf_key(vk))
 }
 
 pub(crate) fn is_perf_key(vk: u8) -> bool {
@@ -1265,7 +1275,8 @@ fn menu_back_sources_remain_distinct() {
 // B is joined across devices. Leave it down if any visible source is a
 // fresh press, including a script sharing slot zero with a physical pad.
 fn filter_menu_input(pad: &mut PadState, keys: &mut Vec<KeyState>, back: u32, closing: u32, chord: bool) -> u32 {
-    keys.retain(|key| key.virtual_key != FIRST_PERSON_KEY.load(Ordering::Relaxed) && !mnk::closing_key(key.virtual_key, closing));
+    keys.retain(|key| key.virtual_key != FIRST_PERSON_KEY.load(Ordering::Relaxed)
+        && !path_tracing_key(key.virtual_key) && !mnk::closing_key(key.virtual_key, closing));
     let mut pad_block = if back != 0 && back & !closing == 0 { B } else { 0 };
     if chord && closing & crate::settings::TOGGLE != 0 {
         pad_block |= VIEW | MENU;
@@ -2256,7 +2267,10 @@ impl PadAside {
 #[test]
 fn the_motors_stop_for_the_keyboard_and_come_back_with_the_pad() {
     let mut aside = PadAside::default();
-    let (first, newest) = (Motors(0x1_0000_1234), Motors(0x1_ffff_0000));
+    let (first, newest) = (
+        Feedback::default().motors(0, 0x1234),
+        Feedback::default().motors(0xffff, 0),
+    );
     assert_eq!(aside.request(false, Some(first)), Some(first));
     assert_eq!(aside.request(false, None), None);
     // The keyboard takes over: one stop, then nothing while the title asks.
@@ -2326,16 +2340,15 @@ fn follow_pad_in_use(
             }
         }
         Some(LastInput::PlayStationPad) => {
-            let mut kept: Vec<_> =
-                targets.iter().copied().filter(|target| !matches!(*target, MotorTarget::Host(slot) if other(slot))).collect();
-            if kept.is_empty() {
-                kept.extend(hid.map(MotorTarget::Hid));
-            }
-            if kept.is_empty() {
-                kept.extend((0..PADS).find(|&slot| pads[slot].is_some() && ps_slots[slot]).map(MotorTarget::Host));
-            }
-            if !kept.is_empty() {
-                *targets = kept;
+            let keep = |target: &MotorTarget| !matches!(*target, MotorTarget::Host(slot) if other(slot));
+            if targets.iter().any(keep) {
+                targets.retain(keep);
+            } else if let Some(id) = hid {
+                targets.clear();
+                targets.push(MotorTarget::Hid(id));
+            } else if let Some(slot) = (0..PADS).find(|&slot| pads[slot].is_some() && ps_slots[slot]) {
+                targets.clear();
+                targets.push(MotorTarget::Host(slot));
             }
         }
         _ => {}
@@ -2374,6 +2387,29 @@ fn only_the_pad_in_hand_vibrates() {
     let mut targets = vec![Hid(7)];
     follow_pad_in_use(&mut targets, pad, &pads, &ps_slots, Some(7));
     assert_eq!(targets, [Hid(7)]);
+}
+
+#[test]
+fn following_the_playstation_pad_reuses_storage_and_keeps_the_pick_if_gone() {
+    use MotorTarget::{Hid, Host};
+    let mut pads = [None; PADS];
+    pads[0] = Some(PadState::default());
+    let mut ps_slots = [false; PADS];
+    let last = Some(LastInput::PlayStationPad);
+    let mut targets = vec![Host(0), Hid(1), Hid(2)];
+    let storage = targets.as_ptr();
+    follow_pad_in_use(&mut targets, last, &pads, &ps_slots, None);
+    assert_eq!(targets, [Hid(1), Hid(2)]);
+    assert_eq!(targets.as_ptr(), storage);
+    targets.clear();
+    targets.push(Host(0));
+    follow_pad_in_use(&mut targets, last, &pads, &ps_slots, None);
+    assert_eq!(targets, [Host(0)]);
+    pads[1] = Some(PadState::default());
+    ps_slots[1] = true;
+    follow_pad_in_use(&mut targets, last, &pads, &ps_slots, None);
+    assert_eq!(targets, [Host(1)]);
+    assert_eq!(targets.as_ptr(), storage);
 }
 
 #[test]
@@ -3051,7 +3087,7 @@ fn kind(index: usize) -> u32 {
 }
 
 impl Device {
-    fn new(index: usize) -> Device {
+    fn new(index: usize, trigger_rumble: bool) -> Device {
         let mut id = [0; 32];
         id[..4].copy_from_slice(b"larp");
         id[31] = index as u8 + 1;
@@ -3060,11 +3096,10 @@ impl Device {
             id,
             root_id: id,
             supported_input: kind(index),
-            // Low and high frequency, plus the trigger motors when the
-            // DualSense hooks are on (their levels drive the trigger rumble
-            // fallback; larpcity/larp#1525).
+            // One virtual pad for the session, including controllers connected later.
+            // Native DualSense hooks use the trigger levels too (larpcity/larp#1525).
             rumble_motors: if index == PAD {
-                if playstation::hooks_enabled() { 0xF } else { 0x3 }
+                if trigger_rumble { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -3187,6 +3222,8 @@ struct State {
     aircraft_pad: AircraftPadRouting,
     slots: [Slot; DEVICES],
     taps: taps::Taps,
+    /// What the keys held at the last poll ([`PadState::directions`]).
+    key_directions: u32,
     callbacks: Vec<Registration>,
     /// What outlives a poll of the remapped buttons.
     remaps: PadRemaps,
@@ -3194,6 +3231,13 @@ struct State {
     pending: Vec<Event>,
     /// Device callbacks running now: token and thread.
     running: Vec<(u64, ThreadId)>,
+}
+
+#[derive(Default)]
+struct PollState {
+    auto: AutoHid,
+    reports: Vec<(u64, PadState)>,
+    targets: Vec<MotorTarget>,
 }
 
 pub struct Hub {
@@ -3205,8 +3249,8 @@ pub struct Hub {
     /// Sets motor speeds on the host; taken by the rumble thread alone.
     rumbler: Mutex<Rumbler>,
     motor_targets: Mutex<Vec<MotorTarget>>,
-    /// Newest pending motor request, packed by [`Feedback::motors`].
-    rumble: AtomicU64,
+    /// All four levels and their mute generation move together. Never held over I/O.
+    rumble: Mutex<Motors>,
     state: Mutex<State>,
     /// A device callback returned.
     returned: Condvar,
@@ -3231,20 +3275,22 @@ fn now() -> u64 {
 
 impl Hub {
     fn new(source: Box<dyn Source>) -> &'static Hub {
+        let trigger_rumble = source.trigger_rumble() || playstation::hooks_enabled();
         let hub = Box::into_raw(Box::new(Hub {
             object: Object {
                 vtable: &INPUT,
                 hub: std::ptr::null(),
             },
-            devices: std::array::from_fn(Device::new),
+            devices: std::array::from_fn(|index| Device::new(index, trigger_rumble)),
             rumbler: Mutex::new(source.rumbler()),
             motor_targets: Mutex::new(Vec::new()),
-            rumble: AtomicU64::new(0),
+            rumble: Mutex::default(),
             source: Mutex::new(source),
             state: Mutex::new(State {
                 aircraft_pad: Default::default(),
                 slots: Default::default(),
                 taps: Default::default(),
+                key_directions: 0,
                 callbacks: Vec::new(),
                 remaps: Default::default(),
                 pending: Vec::new(),
@@ -3267,25 +3313,14 @@ impl Hub {
         let hub = Hub::new(source);
         larp_gpu::on_every_report(stats::report);
         larp_gpu::queue::on_present(stats::presented);
-        // Change only the host sampling delay. Reading by the title and the
-        // plugin's script tick keep their own cadence.
-        let poll_interval = if std::env::var_os("TWINPORT_INPUT_POLL_MS").as_deref() == Some("4".as_ref())
-            && coop_input::active()
-        {
-            tracing::info!("TwinPort input: 4 ms sleep between host polls (experimental)");
-            Duration::from_millis(4)
-        } else {
-            POLL
-        };
-        let mut auto = AutoHid::default();
-        let mut reports = Vec::new();
-        hub.poll(&mut auto, &mut reports);
+        let mut poll = PollState::default();
+        hub.poll(&mut poll, crate::mouselook::pad_gameplay);
         std::thread::spawn(move || {
             larp_tracy::thread_name("gameinput: poll");
             super::placement::title_thread();
             loop {
-                std::thread::sleep(poll_interval);
-                hub.poll(&mut auto, &mut reports);
+                std::thread::sleep(POLL);
+                hub.poll(&mut poll, crate::mouselook::pad_gameplay);
             }
         });
         std::thread::spawn(move || {
@@ -3304,12 +3339,8 @@ impl Hub {
 
     /// Route the newest motor levels to the active input source.
     fn rumble(&self, last: &mut Feedback, previous: &mut Vec<MotorTarget>, aside: &mut PadAside, playing: &mut Motors) {
-        let wanted = Motors(self.rumble.swap(0, Ordering::Relaxed));
+        let wanted = std::mem::take(&mut *lock(&self.rumble));
         let send = wanted.needs_send(last, Feedback::current());
-        if send {
-            let (low, high) = wanted.speeds();
-            coop_input::publish_title_rumble(low, high);
-        }
         let request = aside.request(keyboard_in_use(), send.then_some(wanted));
         let send = request.is_some();
         let wanted = request.unwrap_or_default();
@@ -3340,16 +3371,8 @@ impl Hub {
     }
 
     /// Reads the host once; device callbacks run on the calling thread.
-    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
-        self.poll_with_gameplay(auto, reports, crate::mouselook::pad_gameplay);
-    }
-
-    fn poll_with_gameplay(
-        &self,
-        auto: &mut AutoHid,
-        reports: &mut Vec<(u64, PadState)>,
-        gameplay: impl FnOnce() -> bool,
-    ) {
+    fn poll(&self, poll: &mut PollState, gameplay: impl FnOnce() -> bool) {
+        let PollState { auto, reports, targets } = poll;
         stats::poll_begins();
         let mode = playstation::mode();
         let (mut pads, host_ids, ps_slots, keys, focused, scripted, script_b) = {
@@ -3370,8 +3393,6 @@ impl Hub {
         HOST_PLAYSTATION.store(ps_slots.contains(&true), Ordering::Relaxed);
         let other = pads.iter().zip(&ps_slots).any(|(pad, ps)| pad.is_some() && !ps);
         HOST_OTHER_PAD.store(other, Ordering::Relaxed);
-        // In co-op every PlayStation pad can be a player. SDL Sony pads already
-        // appear in host slots, so do not read a second copy over HID.
         let coop_hid = mode != playstation::Mode::Off && coop_input::active() && !ps_slots.contains(&true);
         let mut combined_sources = [None; PADS];
         let mut slot_is_ps = ps_slots;
@@ -3388,7 +3409,7 @@ impl Hub {
             if route.is_some() {
                 pads = combined;
                 combined_sources = sources;
-                reports.clear(); // HID is already in its logical slot.
+                reports.clear();
                 slot_is_ps = sources.map(|source| match source {
                     Some(MotorTarget::Host(i)) => ps_slots[i],
                     Some(MotorTarget::Hid(_)) => true,
@@ -3409,11 +3430,8 @@ impl Hub {
             let generations = auto.driver_rumble.sample(sources, host_ids.map(u64::from));
             coop_input::exchange(&pads, &generations)
         };
-        let routed_hid = matches!(route, Some(coop_input::Route::Controller(i))
-            if matches!(combined_sources[i], Some(MotorTarget::Hid(_))));
         // The targets are made here and set once, below: the rumble thread
         // never sees Auto's pick before the pad in hand is followed.
-        let mut targets = Vec::new();
         if mode == playstation::Mode::Native {
             let was_native = matches!(lock(&self.motor_targets).first(), Some(MotorTarget::Hid(_)));
             let active = !reports.is_empty();
@@ -3422,7 +3440,7 @@ impl Hub {
             }
         }
         match route {
-            None => auto.motor_targets(mode, &pads, reports, &mut targets),
+            None => auto.motor_targets(mode, &pads, reports, targets),
             Some(route) => {
                 targets.clear();
                 if let coop_input::Route::Controller(slot) = route
@@ -3431,8 +3449,12 @@ impl Hub {
                     targets.push(combined_sources[slot].unwrap_or(MotorTarget::Host(slot)));
                 }
                 if focused && !matches!(route, coop_input::Route::Muted) {
-                    let driver = auto.driver_rumble.destination(coop_input::driver_rumble_request(), coop_input::rumble_tick() as u32, Instant::now());
-                    append_driver_motor(&mut targets, driver);
+                    let driver = auto.driver_rumble.destination(
+                        coop_input::driver_rumble_request(),
+                        coop_input::rumble_tick() as u32,
+                        Instant::now(),
+                    );
+                    append_driver_motor(targets, driver);
                 }
             }
         }
@@ -3445,6 +3467,8 @@ impl Hub {
         }
         let connected = pads;
         let physical_zero = pads[0];
+        let routed_hid = matches!(route, Some(coop_input::Route::Controller(i))
+            if matches!(combined_sources[i], Some(MotorTarget::Hid(_))));
         let (activity, host_pad) = if let Some(route) = route {
             let is_ps = matches!(route, coop_input::Route::Controller(slot) if slot_is_ps[slot]);
             if coop_hid {
@@ -3469,8 +3493,9 @@ impl Hub {
             }
         }
         // Only the pad in hand vibrates, from this poll on.
-        follow_pad_in_use(&mut targets, last_input(), &connected, &ps_slots, reports.first().map(|&(id, _)| id));
-        *lock(&self.motor_targets) = targets;
+        follow_pad_in_use(targets, last_input(), &connected, &slot_is_ps, reports.first().map(|&(id, _)| id));
+        // Publish once and reuse the old buffer on the next poll.
+        std::mem::swap(&mut *lock(&self.motor_targets), targets);
         stats::host_pads(&pads, now());
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
@@ -3506,27 +3531,27 @@ impl Hub {
         let actions = if in_context {
             let fire_ready = crate::native_actions::aircraft_fire_ready();
             let actions = state.aircraft_pad.route(&mut pads, &mut hid, fire_ready, wheel_open);
-            // TwinPort: with a co-op route only the routed pad counts, as above.
-            let mut routed = if route.is_some() { merged(&pads) } else { joined_input(mode, &pads, hid.map(|(_, pad)| pad)) };
-            routed.buttons &= !menu_block;
-            pad = Some(routed);
+            // F10's part is off the buttons already; another button may press
+            // the same action now.
+            pad = Some(joined_input(mode, &pads, hid.map(|(_, pad)| pad)));
             actions
         } else {
             state.aircraft_pad = Default::default();
             0
         };
         AIRCRAFT_PAD_ACTIONS.store(actions, Ordering::Release);
+        // A full push at 25% sensitivity stays under the threshold, so ask the
+        // stick as it comes whether it takes over from the mouse.
+        let right_stick_active = pad.is_some_and(|raw| raw.right_stick_active());
         let pad = pad.map(|raw| {
-            // TwinPort: with a co-op route slot 0 holds the routed pad, not a scripted one.
-            let pad = sticks::shaped(raw, physical_zero, if route.is_some() { None } else { pads[0] }, &gameplay);
+            let pad = sticks::shaped(raw, physical_zero, pads[0], &gameplay);
             if larp_gpu::framewarp::active() {
                 larp_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));
             }
             larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
             pad
         });
-        let keyboard = coop_input::Route::accepts_keyboard(route);
-        let events = state.poll(&self.devices, pad, pad_moved.is_some(), keys, keyboard);
+        let events = state.poll(&self.devices, pad, pad_moved.is_some(), right_stick_active, keys);
         drop(state);
         if was_open != mnk::menu_open() {
             // The look has now released or reclaimed the mouse, even if it hasn't moved.
@@ -3573,14 +3598,15 @@ impl Hub {
 
 impl State {
     /// A poll's state for the two devices: `pad` the host's pads joined,
-    /// `keys` the keyboard's.
+    /// `right_stick_active` whether their right stick was pushed before its
+    /// response was applied, `keys` the keyboard's.
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
         pad: Option<PadState>,
         pad_moved: bool,
+        right_stick_active: bool,
         keys: Vec<KeyState>,
-        keyboard: bool, // TwinPort: whether this player accepts keyboard input.
     ) -> Vec<Event> {
         let now = now();
         // A key newly pressed, as the player pressed it, before a hold
@@ -3592,8 +3618,6 @@ impl State {
         // One hold decision covers the whole poll. Keep sampling the mouse to
         // track releases, but a menu click must not start the world while
         // the layer compiles pipelines, even on the last poll of the hold.
-        // TwinPort: suppress keyboard input for passengers who use a controller only.
-        let keys = if keyboard { keys } else { Vec::new() };
         let (pad, keys, holding) = match pad {
             Some(pad) if !larp_gpu::pipeline::holding_input() => (pad, keys, false),
             _ => (PadState::default(), Vec::new(), true),
@@ -3602,22 +3626,17 @@ impl State {
         // when it is on (`mnk`), with a host pad or without; else the fixed
         // table's keys until a host pad has pressed something (with a pad
         // in the user's hands the keyboard is a keyboard).
-        let sample = match mnk::sample(&keys, &mut self.taps) {
-            _ if holding || !keyboard => mnk::Sample::default(), // TwinPort: no mnk for controller-only players.
+        let sample = match mnk::sample(&keys, &mut self.taps, right_stick_active) {
+            _ if holding => mnk::Sample::default(),
             Some(sample) => sample,
             None if HOST_PAD_USED.load(Ordering::Relaxed) => mnk::Sample::default(),
             None => mnk::Sample { pad: fallback(&keys), ..Default::default() },
         };
-        // Compare the title's keys after F10 and pipeline filtering, before
-        // storing this poll. A retained virtual pad tap is not a new key.
-        let previous = match self.slots[KEYBOARD].history.back().map(|r| &r.value) {
-            Some(Value::Keys(keys)) => keys.as_slice(),
-            _ => &[],
-        };
-        menumouse::on_keys(&keys, previous, crate::mouselook::ui_mode);
-        let mut combined = sample.merge(pad, &mut self.taps, now);
-        coop_input::passenger(&mut combined); // TwinPort: apply passenger overrides.
-        self.update(devices, PAD, Some(Value::Pad(combined)), now, &mut events);
+        // Before the taps: a retained virtual pad tap is not a new press.
+        let directions = sample.pad.directions();
+        menumouse::on_keys(directions, std::mem::replace(&mut self.key_directions, directions));
+        let merged = sample.merge(pad, &mut self.taps, now);
+        self.update(devices, PAD, Some(Value::Pad(merged)), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }
@@ -3671,14 +3690,65 @@ impl State {
     }
 }
 
-/// Whether `LARP_SDL` (its value, if set) lets pads come from `SDL3.dll`:
-/// `0`, `off`, `false` or `no` (any case) keep SDL unloaded, so a pad fault
-/// can be ruled in or out of SDL without deleting files. Unset, empty or any
-/// other value keeps SDL.
-fn sdl_allowed(value: Option<&str>) -> bool {
-    !value.is_some_and(|value| {
-        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
-    })
+use sdl::allowed as sdl_allowed;
+
+impl sdl::Shared {
+    fn source(self: &std::sync::Arc<Self>) -> Box<dyn Source> {
+        Box::new(Sdl { shared: self.clone(), packets: Packets::default() })
+    }
+}
+
+/// The source: SDL's pads, the keyboard as with XInput.
+struct Sdl {
+    shared: std::sync::Arc<sdl::Shared>,
+    packets: Packets,
+}
+
+impl Source for Sdl {
+    fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+        let Some(pad) = self.shared.slots()[slot] else {
+            self.packets.gone(slot);
+            return None;
+        };
+        self.packets.read(slot, pad.changes, pad.down);
+        Some((pad.state, pad.id))
+    }
+
+    fn pad_is_playstation(&self, slot: usize) -> bool {
+        self.shared.slots()[slot].is_some_and(|p| p.is_playstation)
+    }
+
+    fn keys(&mut self) -> Vec<KeyState> {
+        host::keys()
+    }
+
+    fn focused(&self) -> bool {
+        host::focused()
+    }
+
+    fn trigger_rumble(&self) -> bool {
+        true
+    }
+
+    /// Leaves the speeds for the thread, which owns SDL.
+    fn rumbler(&self) -> Rumbler {
+        let shared = self.shared.clone();
+        Box::new(move |slot, request| {
+            let target = shared.slots()[slot].map(|pad| pad.id);
+            if let Some(id) = target {
+                shared.request(slot, id, request);
+            }
+        })
+    }
+}
+
+/// Asks early whether every USB and Bluetooth device answers, which SDL's start
+/// depends on. To be called once the mods are loaded: they may bring a
+/// `dinput8.dll` of their own.
+pub fn ask_devices_early() {
+    if sdl_allowed(std::env::var_os("LARP_SDL").as_deref().map(|value| value.to_string_lossy()).as_deref()) {
+        sdl::ask_early();
+    }
 }
 
 // Auto can need the base movie before GameInputCreate. Share the SDL
@@ -3694,7 +3764,7 @@ static SDL: LazyLock<Option<std::sync::Arc<sdl::Shared>>> = LazyLock::new(|| {
         );
         return None;
     }
-    match sdl::start() {
+    match sdl::start(|| larp_tracy::thread_name("gameinput: sdl"), Some(Motors::triggers)) {
         Ok(shared) => Some(shared),
         Err(why) => {
             tracing::warn!("host pads: from XInput, which sees no DualShock 4 or DualSense: {why}");
@@ -4192,9 +4262,8 @@ extern "system" fn device_status(this: *const Device) -> u32 {
         0
     }
 }
-// shortcut: trigger motors are dropped. XInput has none; SDL drives them
-// (`SDL_RumbleGamepadTriggers`) on pads that have them, and is not asked to.
-// The title sends trigger levels in slot 0x50.
+// Slot 0x50 supplies body and trigger motors. Native DualSense effects
+// stay on their own path, while SDL can drive all four levels directly.
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
@@ -4214,14 +4283,11 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     if playstation::enabled() {
         playstation::set_levels(feedback, left_trigger, right_trigger);
     }
-    let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
-    // The call returns at once, as the API's does: the levels are left for
-    // the rumble thread, which sets the newest on the host. The title calls
-    // this from its input update; the host's call can block, and under the
-    // source's lock it held up the readings as well.
+    // Publish the newest levels together. Host I/O stays on the rumble
+    // thread so a slow driver cannot hold up the title's input update.
     let asked = Instant::now();
-    let wanted = feedback.motors(speed(low), speed(high));
-    device.hub().rumble.store(wanted.0, Ordering::Relaxed);
+    let wanted = feedback.rumble([low, high, left_trigger, right_trigger]);
+    *lock(&device.hub().rumble) = wanted;
     stats::rumble(asked.elapsed());
 }
 
@@ -4656,6 +4722,37 @@ mod pad_look_tests {
 #[cfg(test)]
 mod sdl_switch_tests {
     use super::sdl_allowed;
+
+    #[test]
+    fn trigger_rumble_does_not_follow_a_reused_slot() {
+        use super::sdl::request_for;
+        let request = super::Feedback::default().rumble([0.0, 0.0, 1.0, 0.5]);
+        let queued = Some((42, request));
+        assert_eq!(request_for(42, queued), Some(request));
+        assert_eq!(request_for(43, queued), None);
+        assert_eq!(request_for(43, None), None);
+    }
+
+    #[test]
+    fn mapped_pads_are_visible_at_rest_and_follow_hotplug() {
+        use super::{LastInput, PadState, sdl::{Shared, Snapshot}};
+        let shared = std::sync::Arc::new(Shared::default());
+        let idle = Snapshot { id: 7, state: PadState::default(), down: 0, changes: 1, is_playstation: false };
+        assert_eq!(shared.prompt_pad(), None);
+        shared.slots()[2] = Some(idle);
+        assert_eq!(shared.prompt_pad(), Some(LastInput::Pad));
+        let mut source = shared.source();
+        let (pad, id) = source.pad(2).unwrap();
+        assert_eq!(id, 7);
+        assert!(!pad.pressed());
+        shared.slots()[3] = Some(Snapshot { id: 8, is_playstation: true, ..idle });
+        assert_eq!(shared.prompt_pad(), Some(LastInput::PlayStationPad));
+        shared.slots()[3] = None;
+        assert_eq!(shared.prompt_pad(), Some(LastInput::Pad));
+        shared.slots()[2] = None;
+        assert_eq!(shared.prompt_pad(), None);
+        assert!(source.pad(2).is_none());
+    }
 
     #[test]
     fn larp_sdl_off_values_skip_sdl_and_anything_else_keeps_it() {

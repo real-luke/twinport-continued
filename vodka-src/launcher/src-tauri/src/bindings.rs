@@ -37,6 +37,7 @@ pub const ACTION_KEYS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Nitro",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -62,6 +63,7 @@ pub const SINGLE_KEY_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Nitro",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -79,6 +81,7 @@ const BACKFILL_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Nitro",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -163,6 +166,7 @@ impl Default for Bindings {
             ("SwitchShoulder", &["X"][..]),
             ("Dive", &["Ctrl"][..]),
             ("VehicleAim", &["Mouse2"][..]),
+            ("Nitro", &[][..]),
             ("Horn", &["N"][..]),
             ("Handbrake", &["Space"][..]),
             ("AircraftYawLeft", &["Q"][..]),
@@ -824,6 +828,7 @@ pub fn format_ini(b: &Bindings) -> String {
         "SwitchShoulder",
         "Dive",
         "VehicleAim",
+        "Nitro",
         "Horn",
         "Handbrake",
         "AircraftYawLeft",
@@ -1029,6 +1034,49 @@ fn persist_ini(path: &Path, clean: Bindings, ini: &str, expected: Option<&str>) 
         bindings: Some(clean),
         error: None,
     })
+}
+
+// VODKA Continued, 2026-12-27. Share only the saved revision confirmed for this launch.
+pub(crate) fn check_shared(path: &Path, expected: &Source) -> Result<()> {
+    ensure!(expected.path == path && expected.digest.is_some(), CHANGED);
+    crate::config::validate_path("bindings", path)?;
+    let current = load(path)?;
+    ensure!(current.source == *expected && current.bindings.is_some_and(|b| b.enabled), CHANGED);
+    Ok(())
+}
+
+// VODKA Continued, 2026-12-27. Port the desktop controller-only switch (main 91e3fde5).
+// VODKA Continued, 2026-12-29. Include hombx's controller camera choice (f6206398).
+/// Copy controller-only mode, icons and auto-center. An unrelated broken
+/// binding must not turn the keyboard back on. Never create or repair the file.
+pub(crate) fn controller_choices(path: &Path) -> Result<Option<(&'static str, &'static str)>> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    crate::config::validate_path("bindings", path)?;
+    let Some(bytes) = read(path)? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    if scan_enabled(&text) != Some(false) {
+        return Ok(None);
+    }
+    let mut prompts = "auto";
+    let mut center = "auto";
+    for line in text.trim_start_matches('\u{FEFF}').lines() {
+        let line = line.split('#').next().unwrap_or("");
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if key.trim().eq_ignore_ascii_case("Prompts") {
+            if let Some(style) = normalize_prompts(value) {
+                prompts = if style == "keys" { "auto" } else { style };
+            }
+        } else if key.trim().eq_ignore_ascii_case("VehicleAutoCenter")
+            || key.trim().eq_ignore_ascii_case("vehicle_auto_center")
+        {
+            center = normalize_auto_center(value).unwrap_or(center);
+        }
+    }
+    Ok(Some((prompts, center)))
 }
 
 /// Lenient read of the `Enabled` switch (last valid line wins, like `parse`),

@@ -55,10 +55,10 @@ Invoke-WithInstallLock $target {
     } | Select-Object -First 1)
     if ($missing -and !$Vodka) {
         $parent = Split-Path -Parent $target
-        $Vodka = if (Test-Path -LiteralPath (Join-Path $parent 'vodka.exe') -PathType Leaf) {
+        $Vodka = if (Test-Path -LiteralPath (Join-Path $parent 'vodka-continued.exe') -PathType Leaf) {
             $parent
         } else {
-            Read-FolderPath 'Dossier VODKA contenant vodka.exe'
+            Read-FolderPath 'Dossier VODKA Continued contenant vodka-continued.exe'
         }
     }
     if ($missing) {
@@ -75,7 +75,7 @@ Invoke-WithInstallLock $target {
         Write-Output 'Runtime and game build fingerprints match.'
         if ($Mode -eq 'PrepareLauncher') {
             Write-Output 'In the VODKA launcher, open Settings > Game and folders.'
-            Write-Output 'As the VODKA core (vodka.exe), select the file below. Keep your data and cache folders, then click Play.'
+            Write-Output 'As the VODKA Continued core (vodka-continued.exe), select the file below. Keep your data and cache folders, then click Play.'
             Write-Output (Join-Path $runner 'vodka-coop.exe')
         }
         return

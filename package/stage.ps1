@@ -1,4 +1,4 @@
-# Stage the TwinPort package. It supports VODKA 0.9.2 only: payload\0.9.2 and its versions.json entry.
+# Stage the TwinPort package. It supports VODKA Continued 1.1.5 only: payload\1.1.5 and its versions.json entry.
 param(
     [Parameter(Mandatory = $true)][string]$Destination,
     # The official vodka-win64.zip, or an unmodified folder extracted from it.
@@ -15,11 +15,10 @@ param(
 )
 . "$PSScriptRoot\common.ps1"
 
-$VodkaVersion = '0.9.2'
-# The official vodka-win64.zip, and its vodka.exe to accept an extracted folder instead.
-# TODO: Replace these placeholder hashes with the real SHA-256 of VODKA 0.9.2's vodka-win64.zip and vodka.exe.
-$UpstreamSha256 = '8661734D7297ECF32F295C882F81F193D0ED5B208AA2A840608133D46A92FB3C'
-$releases = @{ '286FD48DE30C2EE1638CFD88CF37002E3E44A0B69317090CFB2F46845283426D' = $VodkaVersion }
+$VodkaVersion = '1.1.5'
+# The official vodka-continued-win64.zip, and its vodka-continued.exe to accept an extracted folder instead.
+$UpstreamSha256 = '4326AFFAEB2796C209F64518490B2C024860BDA5DBB43DEF6421DCDAC7E570BE'
+$releases = @{ '70414A14A0CA3FE88D0A6420F4A66ACBEF43332F0F5714FA4583EB1FF790C9ED' = $VodkaVersion }
 if (!$UpstreamZip -eq !$UpstreamDir) { throw 'Pass -UpstreamZip or -UpstreamDir.' }
 if ($UpstreamZip) { Assert-Digest $UpstreamZip $UpstreamSha256 }
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
@@ -66,7 +65,7 @@ Copy-Item -LiteralPath "$PSScriptRoot\game-build.json" -Destination $payload
 
 if ($UpstreamDir) {
     $upstream = (Resolve-Path -LiteralPath $UpstreamDir).ProviderPath
-    $vodkaHash = (Get-FileHash -LiteralPath (Join-Path $upstream 'vodka.exe') -Algorithm SHA256).Hash
+    $vodkaHash = (Get-FileHash -LiteralPath (Join-Path $upstream 'vodka-continued.exe') -Algorithm SHA256).Hash
     if ($releases[$vodkaHash] -ne $VodkaVersion) { throw "Not an official VODKA $VodkaVersion folder: $upstream" }
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $upstream 'shader-replace') -Recurse -File) {
         $name = 'shader-replace/' + $file.FullName.Substring($upstream.Length + 16).Replace('\', '/')
@@ -76,8 +75,8 @@ if ($UpstreamDir) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $UpstreamZip).ProviderPath)
 try {
-    $vodka = $zip.GetEntry('vodka.exe')
-    if (!$vodka) { throw 'The VODKA archive has no vodka.exe.' }
+    $vodka = $zip.GetEntry('vodka-continued.exe')
+    if (!$vodka) { throw 'The VODKA Continued archive has no vodka-continued.exe.' }
     $sha = [Security.Cryptography.SHA256]::Create()
     $stream = $vodka.Open()
     try { $vodkaHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }

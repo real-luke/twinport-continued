@@ -28,6 +28,15 @@ use std::{path::Path, process::Command};
 pub(crate) fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     Command::new(path)
 }
+/// Proton keeps no such log.
+pub(crate) fn recorded_crash() -> Option<(String, u64)> {
+    None
+}
+
+/// WHEA-Logger is Windows-only.
+pub(crate) fn recent_hardware_errors() -> bool {
+    false
+}
 pub(crate) fn run_nvprofile_elevated(_: &Path, _: &Path) -> bool {
     false
 }
@@ -51,7 +60,7 @@ pub(crate) fn host_facts(
     mut f: super::Capabilities,
 ) -> super::Capabilities {
     f.update_mode = "manual";
-    f.archive = "vodka-linux-x86_64.tar.gz";
+    f.archive = "vodka-continued-linux-x86_64.tar.gz";
     f.profile = false;
     f.agility = false;
     f.actions = vec![

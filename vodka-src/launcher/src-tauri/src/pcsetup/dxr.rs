@@ -464,10 +464,8 @@ pub(crate) fn apply_transaction(store: &mut impl DrsStore, exe: &str, expected: 
     if let Err(error) = store.set_local(exe, 1, &guard) {
         return drs_error(error, HelperCode::Stale);
     }
-    // A fresh session must show On on the same profile.
-    if !matches!(store.read(exe), Drs::Profile(p) if p.name == plan.profile
-        && p.setting.is_some_and(|s| s.is_user_local(1)))
-    {
+    // A fresh session must still show a dedicated user profile that Restore can undo.
+    if !backup.restorable(exe, &store.read(exe)) {
         backup.state = DxrBackupState::Unverified;
         let _ = store.save_backup(&backup);
         return HelperCode::VerifyFailed;
@@ -596,7 +594,7 @@ mod tests {
         }
     }
 
-    const EXE: &str = r"D:\VODKA\vodka.exe";
+    const EXE: &str = r"D:\VODKA\vodka-continued.exe";
 
     #[test]
     fn states_are_classified_separately() {
@@ -696,6 +694,7 @@ mod tests {
         /// Applied when the writing session opens: a change made by another
         /// tool after the helper's own checks.
         drift_in_session: Option<Box<Edit>>,
+        drift_after_write: Option<Box<Edit>>,
         /// Every read after a write is unavailable.
         unavailable_after_write: bool,
         written: bool,
@@ -715,6 +714,7 @@ mod tests {
                 ignore_set: false,
                 others: Vec::new(),
                 drift_in_session: None,
+                drift_after_write: None,
                 unavailable_after_write: false,
                 written: false,
                 predefined_writes: false,
@@ -758,6 +758,9 @@ mod tests {
                 self.profile.setting = setting(value, LOCATION_CURRENT)
                     .map(|s| SettingRead { current_predefined: self.predefined_writes, ..s });
             }
+            if let Some(drift) = self.drift_after_write.take() {
+                drift(&mut self.profile);
+            }
             Ok(())
         }
         fn delete_local(&mut self, exe: &str, guard: Guard) -> Result<(), DrsWrite> {
@@ -783,6 +786,24 @@ mod tests {
     }
 
     #[test]
+    fn apply_cannot_confirm_a_profile_that_changed_ownership_after_the_write() {
+        for drift in [
+            (|p: &mut AppProfile| p.apps = 2) as fn(&mut AppProfile),
+            |p| p.predefined = true,
+            |p| p.app_predefined = true,
+        ] {
+            let mut store = Mock::new(Some(0), 1);
+            let expected = token(&mut store);
+            store.drift_after_write = Some(Box::new(drift));
+            assert_eq!(apply_transaction(&mut store, EXE, &expected, "op"), HelperCode::VerifyFailed);
+            let backup = store.backup.clone().unwrap();
+            assert_eq!(backup.state, DxrBackupState::Unverified);
+            assert!(!backup.restorable(EXE, &store.read(EXE)));
+            assert_eq!(store.saves, 1);
+        }
+    }
+
+    #[test]
     fn explicit_off_repairs_to_on_and_restores_to_an_explicit_off() {
         let mut store = Mock::new(Some(0), 1);
         let expected = token(&mut store);
@@ -791,7 +812,7 @@ mod tests {
         let backup = store.backup.clone().unwrap();
         assert_eq!((backup.state, backup.prior), (DxrBackupState::Applied, Prior::LocalOff));
         assert!(backup.restorable(EXE, &store.read(EXE)));
-        assert!(!backup.restorable(r"D:\Other\vodka.exe", &store.read(EXE)));
+        assert!(!backup.restorable(r"D:\Other\vodka-continued.exe", &store.read(EXE)));
         assert_eq!(classify(RtMode::Hardware, TierQuery::Tier(11), &store.read(EXE)).kind, DxrKind::Supported);
 
         assert_eq!(restore_transaction(&mut store, EXE, &restore_fingerprint(&backup)), HelperCode::Done);
@@ -935,7 +956,7 @@ mod tests {
             assert!(!backup.restored(EXE, &Drs::Unavailable { call: "NvAPI_Initialize", status: -6 }));
             assert!(!backup.restored(EXE, &Drs::NoProfile { global: None }));
             assert!(!backup.restored(EXE, &Drs::NotApplicable));
-            assert!(!backup.restored(r"D:\Other\vodka.exe", &Drs::Profile(profile(saved))));
+            assert!(!backup.restored(r"D:\Other\vodka-continued.exe", &Drs::Profile(profile(saved))));
             let mut renamed = profile(saved);
             renamed.name = "other".into();
             assert!(!backup.restored(EXE, &Drs::Profile(renamed)), "{prior:?}");
@@ -959,7 +980,7 @@ mod tests {
 
     #[test]
     fn another_runners_outstanding_restore_point_is_never_replaced() {
-        const OLD: &str = r"E:\Old VODKA\vodka.exe";
+        const OLD: &str = r"E:\Old VODKA\vodka-continued.exe";
         let old = DxrBackup {
             version: 1,
             operation: "old".into(),
@@ -1060,7 +1081,7 @@ mod tests {
             assert!(!backup.restored(EXE, &unread()));
         }
         // A repair for this runner is refused while the old point's owner is unread.
-        const OLD: &str = r"E:\Old VODKA\vodka.exe";
+        const OLD: &str = r"E:\Old VODKA\vodka-continued.exe";
         let mut store = Mock::new(Some(0), 1);
         store.others.push((OLD.into(), unread()));
         let old = DxrBackup { exe: OLD.into(), ..backup(Prior::Inherited) };
@@ -1094,7 +1115,7 @@ mod tests {
     fn check_rows_explain_each_state_without_jargon_dashes() {
         let gpu = "NVIDIA GeForce RTX 3070";
         let none = Drs::NotApplicable;
-        let row = |tier, drs: &Drs, repair| dxr_check(&classify(RtMode::Hardware, tier, drs), gpu, "vodka.exe", drs, repair, false);
+        let row = |tier, drs: &Drs, repair| dxr_check(&classify(RtMode::Hardware, tier, drs), gpu, "vodka-continued.exe", drs, repair, false);
         let ok = row(TierQuery::Tier(11), &none, false);
         assert_eq!((ok.status, ok.detail.as_str()), (Status::Ok, "DXR tier 1.1 on NVIDIA GeForce RTX 3070."));
         let failed = row(TierQuery::Failed { stage: Stage::Device, hresult: 0x887A0004u32 as i32 }, &none, false);
@@ -1108,12 +1129,12 @@ mod tests {
         let local = Drs::Profile(profile(setting(0, LOCATION_CURRENT)));
         let bad = row(TierQuery::Tier(11), &local, true);
         assert_eq!((bad.status, bad.review, bad.admin, bad.reboot), (Status::Bad, Some("Review fix"), true, false));
-        assert!(bad.detail.contains("\"larp\"") && bad.detail.contains("vodka.exe"), "{}", bad.detail);
+        assert!(bad.detail.contains("\"larp\"") && bad.detail.contains("vodka-continued.exe"), "{}", bad.detail);
         let manual = row(TierQuery::Tier(0), &Drs::NoProfile { global: setting(0, LOCATION_CURRENT) }, false);
         assert_eq!((manual.review, manual.guide), (None, Some("dxr-nvidia-manual")));
         assert!(manual.detail.contains("global profile"), "{}", manual.detail);
         // Restore stays visible after a green result.
-        let restored = dxr_check(&classify(RtMode::Hardware, TierQuery::Tier(11), &none), gpu, "vodka.exe", &none, false, true);
+        let restored = dxr_check(&classify(RtMode::Hardware, TierQuery::Tier(11), &none), gpu, "vodka-continued.exe", &none, false, true);
         assert_eq!((restored.status, restored.restore), (Status::Ok, true));
         for check in [ok, failed, low, bad, manual] {
             assert!(!check.detail.contains('\u{2014}'), "{}", check.detail);

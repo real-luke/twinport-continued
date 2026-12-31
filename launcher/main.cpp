@@ -80,7 +80,7 @@ static std::wstring g_vodkaOverride;    // folder picked with Setup
 static std::map<std::wstring, std::wstring> g_status;
 static bool g_coop = true, g_mods = false, g_busy = false, g_statusLoaded = false, g_error = false;
 static bool g_gameRunning = false, g_launcherRunning = false, g_playRequested = false;
-// Direct Play: Play starts the game with vodka-launcher.exe --play (VODKA's saved settings, no VODKA window).
+// Direct Play: Play starts the game with vodka-continued-launcher.exe --play (VODKA Continued's saved settings, no launcher window).
 // g_direct is the player's choice (launcher-play.txt, off by default); --play on the command line always plays directly.
 static bool g_direct = false, g_directRun = false, g_argPlay = false, g_tv = false, g_exitAfterGame = false, g_autoPlayed = false;
 // Co-op view, kept in twinport-second-view.cfg (read by the plugin at start): 0 shared camera,
@@ -1025,7 +1025,7 @@ static void PaintAbout(HDC dc) {
     Art(dc, ART_COMPUTER, 16, 18, 38, 2);
     Text(dc, L"TwinPort Local Co-op Launcher", RECT{62, 36, AW - 10, 54}, fUiBold, C_BLACK, DT_SINGLELINE);
     Text(dc, TF("launcher.about.version", "Version {0}", {VERSION_TEXT}), RECT{62, 54, AW - 10, 70}, fUi, C_BLACK, DT_SINGLELINE);
-    Text(dc, TF("launcher.about.target", "Local co-op for VODKA {0}.", {L"0.9.2"}), RECT{62, 72, AW - 10, 88}, fUi, C_BLACK, DT_SINGLELINE);
+    Text(dc, TF("launcher.about.target", "Local co-op for VODKA Continued {0}.", {L"1.1.5"}), RECT{62, 72, AW - 10, 88}, fUi, C_BLACK, DT_SINGLELINE);
     EtchedLine(dc, 62, AW - 14, 94);
     Text(dc, T("launcher.about.credits", "Built on VODKA, 4PlayersCoop by vyksav, the ToxiCreep port and ScriptHook VI. Credits and licences: THIRD_PARTY_NOTICES.md."),
          RECT{62, 100, AW - 14, 164}, fUi, C_BLACK, DT_LEFT | DT_WORDBREAK);
@@ -2404,8 +2404,8 @@ static void RetryRefusedPlay() {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         PROCESSENTRY32W e{sizeof e};
         for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
-            if (!_wcsicmp(e.szExeFile, L"vodka-coop.exe") || !_wcsicmp(e.szExeFile, L"vodka.exe")) running = true;
-            if (!_wcsicmp(e.szExeFile, L"vodka-launcher.exe")) launcher = e.th32ProcessID;
+            if (!_wcsicmp(e.szExeFile, L"vodka-coop.exe") || !_wcsicmp(e.szExeFile, L"vodka-continued.exe")) running = true;
+            if (!_wcsicmp(e.szExeFile, L"vodka-continued-launcher.exe")) launcher = e.th32ProcessID;
         }
         CloseHandle(snap);
         core = running ? core + 1 : 0;
@@ -2443,8 +2443,8 @@ static void PollProcesses() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W e{sizeof e};
     for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
-        if (!_wcsicmp(e.szExeFile, L"vodka-coop.exe") || !_wcsicmp(e.szExeFile, L"vodka.exe")) { game = true; which = e.szExeFile; }
-        if (!_wcsicmp(e.szExeFile, L"vodka-launcher.exe")) { launcher = true; launcherPid = e.th32ProcessID; }
+        if (!_wcsicmp(e.szExeFile, L"vodka-coop.exe") || !_wcsicmp(e.szExeFile, L"vodka-continued.exe")) { game = true; which = e.szExeFile; }
+        if (!_wcsicmp(e.szExeFile, L"vodka-continued-launcher.exe")) { launcher = true; launcherPid = e.th32ProcessID; }
     }
     CloseHandle(snap);
     // The VODKA launcher starts the core briefly to check it: only a process seen twice in a row is the game.
@@ -2473,7 +2473,7 @@ static void PollProcesses() {
     static int hiddenPolls = 0;
     if (g_playRequested && !g_directRun && launcher && !game && !LauncherWindow(launcherPid)) {
         if (++hiddenPolls == 14)  // about 20 s
-            Log(L"[!!] " + T("launcher.log.launcher_hidden", "The VODKA launcher window did not appear: end vodka-launcher.exe in the Task Manager, then click Play again"), C_TERM_ERR);
+            Log(L"[!!] " + T("launcher.log.launcher_hidden", "The VODKA launcher window did not appear: end vodka-continued-launcher.exe in the Task Manager, then click Play again"), C_TERM_ERR);
     } else hiddenPolls = 0;
     // Direct Play with neither the game nor the VODKA launcher left: VODKA refused (it then shows why), or its window was closed.
     static int idlePolls = 0;
@@ -2499,7 +2499,7 @@ static void PickVodkaFolder() {
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
     DWORD opts; dlg->GetOptions(&opts);
     dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dlg->SetTitle(T("launcher.pick_folder", "Folder with vodka.exe and vodka-launcher.exe").c_str());
+    dlg->SetTitle(T("launcher.pick_folder", "Folder with vodka-continued.exe and vodka-continued-launcher.exe").c_str());
     IShellItem *item;
     if (SUCCEEDED(dlg->Show(g_main)) && SUCCEEDED(dlg->GetResult(&item))) {
         PWSTR path;

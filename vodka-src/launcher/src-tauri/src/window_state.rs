@@ -1,5 +1,7 @@
 //! Window geometry belongs beside the launcher config, including in portable mode.
 //! Keep it out of frontend config snapshots so delayed UI saves can't undo a move.
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     fs,
     path::Path,
@@ -61,14 +63,17 @@ impl Placement {
     }
 
     fn fit(self, monitors: impl Iterator<Item = WorkArea>, minimum: (f64, f64)) -> Option<Self> {
-        if self.width < minimum.0 as u32
-            || self.height < minimum.1 as u32
-            || self.width > u16::MAX.into()
-            || self.height > u16::MAX.into()
+        if self.width > u16::MAX.into() || self.height > u16::MAX.into() {
+            return None;
+        }
+        let monitor = self.monitor(monitors)?;
+        // A maximized move can clip the saved normal bounds to the work area.
+        if self.width < (minimum.0 as u32).min(monitor.size.width)
+            || self.height < (minimum.1 as u32).min(monitor.size.height)
         {
             return None;
         }
-        Some(self.clamp_to(self.monitor(monitors)?, minimum))
+        Some(self.clamp_to(monitor, minimum))
     }
 
     fn clamp_to(self, monitor: WorkArea, minimum: (f64, f64)) -> Self {
@@ -226,6 +231,47 @@ fn webview_directory(base: &Path) -> anyhow::Result<std::path::PathBuf> {
     Ok(path)
 }
 
+#[cfg(windows)]
+static RECOVERY_PROFILE: AtomicBool = AtomicBool::new(false);
+
+/// For launcher.log, once per start of the launcher.
+pub(crate) fn recovery_profile_note() -> Option<&'static str> {
+    #[cfg(windows)]
+    if RECOVERY_PROFILE.swap(false, Ordering::Relaxed) {
+        return Some("The launcher window could not open its WebView profile and uses the recovery profile (webview-recovery). Interface settings kept in the normal profile are not loaded.");
+    }
+    None
+}
+
+// Try a separate persistent profile once. Never rename or delete the user's data.
+// The main profile is still tried first on every launch, so it is used again as
+// soon as it works (for example after a WebView2 update). The note goes to stderr
+// like the hidden window's below: launcher.log is not open yet. The next run
+// that opens it adds `recovery_profile_note`.
+#[cfg(any(windows, test))]
+fn with_profile_retry<T, E: std::fmt::Display>(
+    base: &Path,
+    first: Result<T, E>,
+    can_retry: impl FnOnce() -> bool,
+    retry: impl FnOnce(std::path::PathBuf) -> Result<T, E>,
+) -> Result<T, E> {
+    match first {
+        Err(err) if err.to_string().to_ascii_lowercase().contains("failed to create webview") && can_retry() => {
+            let profile = base.join("webview-recovery");
+            if std::fs::create_dir_all(&profile).is_err() {
+                return Err(err);
+            }
+            eprintln!(
+                "WebView profile in {} could not be opened ({err}); using the recovery profile in {}",
+                base.join("webview").display(),
+                profile.display()
+            );
+            retry(profile).map_err(|_| err)
+        }
+        result => result,
+    }
+}
+
 // WebView2 can reject a hidden window with an invalid handle (#1301).
 // Check the manager after failure, since creation can register the window
 // before returning an error. Both paths use the same saved placement below.
@@ -259,7 +305,7 @@ fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
 fn preset_caption(preset: &str) -> Option<u32> {
     // shell.css uses --bg for --frame. Store palette.ts colors in COLORREF order (0x00BBGGRR).
     Some(match preset {
-        "ember" => 0x000a_0b0c,
+        "ember" => 0x0045_0f2a,
         "obsidian" => 0x000c_0c0c,
         "paper" => 0x00f3_f6f7,
         "vice" => 0x0014_070b,
@@ -282,7 +328,7 @@ fn caption_colorref_and_dark(theme: Option<&Theme>) -> (u32, bool) {
                 .map(|(r, g, b)| u32::from_le_bytes([r, g, b, 0]))
                 .or_else(|| preset_caption(&t.preset))
         })
-        .unwrap_or(0x000a_0b0c);
+        .unwrap_or(0x0045_0f2a);
     let [r, g, b, _] = colorref.to_le_bytes();
     let luminance = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
     (colorref, luminance < 140.0)
@@ -1055,16 +1101,25 @@ pub fn open(app: &AppHandle) -> anyhow::Result<()> {
     });
 
     let directory = webview_directory(base)?;
-    let build = |visible| {
+    let build_in = |dir: std::path::PathBuf, visible: bool| {
         tauri::WebviewWindowBuilder::from_config(app, config)?
-            .data_directory(directory.clone())
+            .data_directory(dir)
             .visible(visible)
             .build()
     };
+    // Each profile gets the hidden, then the visible attempt (#1301).
     #[cfg(windows)]
-    let webview = build_windows_webview(build, || app.get_webview_window("main").is_some());
+    let webview = with_profile_retry(
+        base,
+        build_windows_webview(|visible| build_in(directory.clone(), visible), || app.get_webview_window("main").is_some()),
+        || app.get_webview_window("main").is_none() && tauri::webview_version().is_ok(),
+        |profile| {
+            build_windows_webview(|visible| build_in(profile.clone(), visible), || app.get_webview_window("main").is_some())
+                .inspect(|_| RECOVERY_PROFILE.store(true, Ordering::Relaxed))
+        },
+    );
     #[cfg(not(windows))]
-    let webview = build(false);
+    let webview = build_in(directory, false);
     #[cfg(target_os = "linux")]
     let webview = webview.map_err(|e| anyhow::anyhow!(
         "Cannot create the launcher window. Check WebKitGTK 4.1 and your desktop session. You can also use linux/run.sh. {e}"
@@ -1251,6 +1306,62 @@ mod tests {
     }
 
     #[test]
+    fn maximized_move_restores_on_a_narrow_work_area() {
+        let source = monitor(0, 1920);
+        let dest = monitor(1920, 800);
+        let saved = NORMAL.maximized_on(Some(source), dest);
+        assert!(saved.maximized);
+        assert_eq!(saved.width, 800);
+        assert_eq!(saved.fit([source, dest].into_iter(), MIN), Some(saved));
+    }
+
+    #[test]
+    fn maximized_move_restores_on_a_short_work_area() {
+        let source = monitor(0, 1920);
+        let mut dest = monitor(1920, 1920);
+        dest.size.height = 540;
+        let saved = NORMAL.maximized_on(Some(source), dest);
+        assert!(saved.maximized);
+        assert_eq!(saved.height, 540);
+        assert_eq!(saved.fit([source, dest].into_iter(), MIN), Some(saved));
+    }
+
+    #[test]
+    fn fit_rejects_width_below_the_target_work_area_minimum() {
+        let source = monitor(0, 1920);
+        let dest = monitor(1920, 800);
+        let saved = NORMAL.maximized_on(Some(source), dest);
+        let too_narrow = Placement {
+            width: 799,
+            ..saved
+        };
+        let on_source = Placement {
+            x: NORMAL.x,
+            ..saved
+        };
+        for p in [too_narrow, on_source] {
+            assert_eq!(p.fit([source, dest].into_iter(), MIN), None);
+        }
+    }
+
+    #[test]
+    fn profile_retry_is_limited_to_webview_creation_and_preserves_the_original_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let failed = "runtime error: Failed to create webview";
+        let recovered = with_profile_retry(root, Err(failed), || true, |path| {
+            assert_eq!(path, root.join("webview-recovery"));
+            assert!(path.is_dir());
+            Ok(1)
+        });
+        assert_eq!(recovered, Ok(1));
+        assert_eq!(with_profile_retry(root, Err(failed), || true, |_| Err::<(), _>("other")), Err(failed));
+        assert_eq!(with_profile_retry(root, Err(failed), || false, |_| panic!()), Err::<(), _>(failed));
+        assert_eq!(with_profile_retry(root, Err("other"), || panic!(), |_| panic!()), Err::<(), _>("other"));
+        assert_eq!(with_profile_retry(root, Ok::<_, &str>(1), || panic!(), |_| panic!()), Ok(1));
+    }
+
+    #[test]
     fn blocked_webview_directory_reports_the_path_and_leaves_the_file_intact() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("webview");
@@ -1421,7 +1532,7 @@ mod tests {
     #[test]
     fn every_palette_has_an_explicit_windows_caption() {
         for (preset, [r, g, b], dark) in [
-            ("ember", [0x0c, 0x0b, 0x0a], true),
+            ("ember", [0x2a, 0x0f, 0x45], true),
             ("obsidian", [0x0c, 0x0c, 0x0c], true),
             ("paper", [0xf7, 0xf6, 0xf3], false),
             ("vice", [0x0b, 0x07, 0x14], true),
@@ -1447,7 +1558,7 @@ mod tests {
 
     #[test]
     fn windows_frame_uses_valid_bg_or_preset_regardless_of_panel_color() {
-        assert_eq!(caption_colorref_and_dark(None), (0x000a_0b0c, true));
+        assert_eq!(caption_colorref_and_dark(None), (0x0045_0f2a, true));
         let mut custom = Theme {
             preset: "paper".into(),
             colors: Default::default(),

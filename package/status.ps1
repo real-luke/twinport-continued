@@ -36,7 +36,7 @@ if (Test-Path -LiteralPath $config -PathType Leaf) {
     $settings = Read-VodkaConfig $config
     $core = $settings.paths.larpExe
     Out-Key mode $(if ([IO.Path]::GetFileName($core) -eq 'vodka-coop.exe') { 'Coop' }
-                   elseif ($core -eq (Join-Path $reference 'vodka.exe')) { 'Solo' } else { 'Other' })
+                   elseif ($core -eq (Join-Path $reference 'vodka-continued.exe')) { 'Solo' } else { 'Other' })
     if ($settings.launch.disableNativeMods) { Out-Key nativeModsDisabled yes }
     # PlayStation pads: auto/native = the runner's HID reader, sdl = SDL (TwinPort's launcher counts them the same way).
     if ($settings.launch.dsInput) { Out-Key dsInput $settings.launch.dsInput }

@@ -108,178 +108,6 @@ pub fn set_layout(layout: u8, keep_history: bool, swap: bool) {
     );
 }
 
-/// What the script host says of the title's interface, as bits: [`AIMING`], [`WHEEL`], [`MENU`].
-static INTERFACE: AtomicU8 = AtomicU8::new(0);
-/// The first player aims with the game's own crosshair.
-const AIMING: u8 = 1;
-/// The first player holds the game's weapon wheel open.
-const WHEEL: u8 = 4;
-/// A menu of the title covers the screen (pause, map, settings).
-const MENU: u8 = 8;
-/// When the script host last spoke, in milliseconds since [`clock`] began, plus one (0: never).
-static TOLD: AtomicU64 = AtomicU64::new(0);
-/// Scripts stand still while the title is paused: silent for this long, its menu is taken as open.
-const SILENCE_MS: u64 = 350;
-
-fn clock() -> u64 {
-    static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
-}
-
-pub fn set_interface(bits: u8) {
-    INTERFACE.store(bits, Ordering::Relaxed);
-    TOLD.store(clock() + 1, Ordering::Relaxed);
-}
-
-fn interface() -> u8 {
-    let told = TOLD.load(Ordering::Relaxed);
-    let silent = told != 0 && clock() + 1 > told + SILENCE_MS;
-    INTERFACE.load(Ordering::Relaxed) | if silent { MENU } else { 0 }
-}
-
-/// The title is paused: its scripts, which speak at each tick, have been silent.
-pub fn title_silent() -> bool {
-    let told = TOLD.load(Ordering::Relaxed);
-    told != 0 && clock() + 1 > told + SILENCE_MS
-}
-
-/// The size of the first player's minimap, in percent of what the split gives it (50 to 150).
-static MAP_SCALE: AtomicU8 = AtomicU8::new(100);
-
-pub fn set_map_scale(percent: u32) {
-    MAP_SCALE.store(percent.clamp(50, 150) as u8, Ordering::Relaxed);
-}
-
-/// The light's history kept per view, a test from the menu (`exposure_lux`).
-pub fn split_lux(on: bool) {
-    crate::exposure_lux::ask(on);
-}
-
-/// The corner of the interface that holds the minimap: from its left edge and its bottom, in parts of its size.
-const MAP_PART: [f32; 2] = [0.23, 0.32];
-
-/// The pieces with the minimap's corner at `percent` of its size, still in the corner of the half `shown`.
-fn scale_map(pieces: Vec<Piece>, percent: u8, shown: Rect) -> Vec<Piece> {
-    let inside = |p: &Piece, x: i32, y: i32| {
-        let ([l, t], [w, h]) = p.clip;
-        x >= l as i32 && y >= t as i32 && x < (l + w) as i32 && y < (t + h) as i32
-    };
-    // The piece that shows the bottom left of the interface.
-    let found = pieces.iter().find(|p| inside(p, p.at[0], p.at[1] + p.size[1] as i32 - 1));
-    let Some(from) = found.filter(|p| percent != 100 && p.at[0] >= 0 && p.at[1] >= 0) else { return pieces };
-    let scale = f32::from(percent) / 100.0;
-    let bottom = from.at[1] + from.size[1] as i32;
-    let left = from.at[0] as u32;
-    let size = from.size.map(|n| (n as f32 * scale).round().max(1.0) as u32);
-    let at = [from.at[0], bottom - size[1] as i32];
-    let corner = |size: [u32; 2]| -> Rect {
-        let w = ((size[0] as f32 * MAP_PART[0]) as u32).min(shown.1[0]);
-        let h = ((size[1] as f32 * MAP_PART[1]) as u32).min(shown.1[1]).min(bottom as u32);
-        ([left, bottom as u32 - h], [w, h])
-    };
-    let (old, new) = (corner(from.size), corner(size));
-    let mut out = Vec::new();
-    for p in pieces {
-        for clip in without(&without(&[p.clip], old), new) {
-            out.push(Piece { at: p.at, size: p.size, clip });
-        }
-    }
-    out.push(Piece { at, size, clip: new });
-    out
-}
-
-/// A rectangle: its corner and its size.
-type Rect = ([u32; 2], [u32; 2]);
-
-/// `rects` without what lies in `hole`.
-fn without(rects: &[Rect], hole: Rect) -> Vec<Rect> {
-    let mut out = Vec::new();
-    let [hx0, hy0] = hole.0;
-    let [hx1, hy1] = [hx0 + hole.1[0], hy0 + hole.1[1]];
-    for &([x0, y0], [w, h]) in rects {
-        let (x1, y1) = (x0 + w, y0 + h);
-        // The hole's part inside this rectangle.
-        let (l, t, r, b) = (hx0.clamp(x0, x1), hy0.clamp(y0, y1), hx1.clamp(x0, x1), hy1.clamp(y0, y1));
-        if l >= r || t >= b {
-            out.push(([x0, y0], [w, h]));
-            continue;
-        }
-        for (left, top, right, bottom) in [(x0, y0, x1, t), (x0, b, x1, y1), (x0, t, l, b), (r, t, x1, b)] {
-            if left < right && top < bottom {
-                out.push(([left, top], [right - left, bottom - top]));
-            }
-        }
-    }
-    out
-}
-
-/// One drawing of the interface: the corner and size it is laid out at, and the part drawn.
-struct Piece {
-    at: [i32; 2],
-    size: [u32; 2],
-    clip: Rect,
-}
-
-/// Where a cropped split draws the title's interface, which is the first player's: all of it in their
-/// half, made smaller to fit, and none in the other. As they play, it is drawn in two parts, the one at
-/// the top of the screen (or its left) along that edge of the half, the rest along the other, so the
-/// minimap, the prompts and the ammunition keep to the corners of a half of another shape. A menu is
-/// drawn in one piece, in the middle, and so is the weapon wheel, larger: its sides are empty. While
-/// the player aims, the middle (the crosshair) is at full size over the middle of the half, where the
-/// scene's centre is.
-fn interface_pieces(view: u8, bits: u8, band: D3D12_BOX, [x, y]: [u32; 2], full: [u32; 2]) -> Vec<Piece> {
-    if view == SECOND {
-        return Vec::new();
-    }
-    let half = [band.right - band.left, band.bottom - band.top];
-    let shown: Rect = ([x, y], half);
-    let fit = (half[0] as f32 / full[0] as f32).min(half[1] as f32 / full[1] as f32);
-    let sized = |scale: f32| full.map(|n| (n as f32 * scale).round().max(1.0) as u32);
-    if bits & (MENU | WHEEL) != 0 {
-        // The middle 70% of the interface's width holds the wheel.
-        let wheel = (half[0] as f32 / (0.7 * full[0] as f32)).min(half[1] as f32 / full[1] as f32);
-        let size = sized(if bits & MENU != 0 { fit } else { wheel });
-        let at = [0, 1].map(|i| ([x, y][i] + half[i] / 2) as i32 - size[i] as i32 / 2);
-        return vec![Piece { at, size, clip: shown }];
-    }
-    let size = sized(fit);
-    // The part along the first edge: help texts and what is told at the top of the screen; side by side
-    // of a top and bottom split, the left half.
-    let along = if half[1] - size[1].min(half[1]) >= half[0] - size[0].min(half[0]) { 1 } else { 0 };
-    let first = (size[along] as f32 * if along == 1 { 0.3 } else { 0.5 }) as u32;
-    let room = half[along].saturating_sub(size[along]);
-    let mut clip = [([x, y], size), ([x, y], size)];
-    clip[0].1[along] = first;
-    clip[1].0[along] += room + first;
-    clip[1].1[along] = size[along] - first;
-    let mut at = [[x as i32, y as i32]; 2];
-    at[1][along] += room as i32;
-    let mut out = Vec::new();
-    let mut cross = None;
-    if bits & AIMING != 0 {
-        let side = (full[1] / 5).min(half[0]).min(half[1]);
-        let around = |cx: u32, cy: u32| -> Rect { ([cx.saturating_sub(side / 2), cy.saturating_sub(side / 2)], [side, side]) };
-        cross = Some(around(x + half[0] / 2, y + half[1] / 2));
-        // The small crosshair where the smaller interface has its middle.
-        let small = (side as f32 * fit) as u32;
-        for i in 0..2 {
-            let centre = [at[i][0] as u32 + size[0] / 2, at[i][1] as u32 + size[1] / 2];
-            let hole: Rect = ([centre[0] - small / 2, centre[1] - small / 2], [small, small]);
-            for clip in without(&without(&[clip[i]], hole), cross.unwrap_or(hole)) {
-                out.push(Piece { at: at[i], size, clip });
-            }
-        }
-    } else {
-        for i in 0..2 {
-            out.push(Piece { at: at[i], size, clip: clip[i] });
-        }
-    }
-    if let Some(clip) = cross {
-        out.push(Piece { at: [x as i32 - band.left as i32, y as i32 - band.top as i32], size: full, clip });
-    }
-    out
-}
-
 /// The layout shows each view's frame whole.
 pub(crate) fn whole(layout: u8) -> bool {
     matches!(layout, SIDE_BY_SIDE_WHOLE | TOP_BOTTOM_WHOLE)
@@ -450,12 +278,6 @@ struct Twin {
     bytes: u64,
 }
 
-#[derive(Clone, Copy)]
-struct Pair {
-    members: [usize; 2],
-    last: [Option<usize>; 2],
-}
-
 struct Twins {
     by_host: std::collections::HashMap<usize, Twin>,
     bytes: u64,
@@ -467,8 +289,6 @@ struct Twins {
     /// that wrote it, and that did not.
     wrote: std::collections::HashMap<usize, [[u32; 2]; 2]>,
     routed: u64,
-    /// Per shape: the two members of its ping-pong pair, once seen, and the one each view wrote last.
-    pairs: std::collections::HashMap<(u64, u32, i32), Pair>,
 }
 
 /// Compute submissions made while a swap was due: they ran on the view that
@@ -546,14 +366,13 @@ pub(crate) fn plan_swap(host: &crate::host::Host, from: u8, to: u8) -> Swap {
         logged: Default::default(),
         wrote: Default::default(),
         routed: 0,
-        pairs: Default::default(),
     });
     let mut swap = Swap { saves: Vec::new(), restores: Vec::new(), gone: Vec::new() };
     let mut seen = std::collections::HashSet::with_capacity(live.len());
     let first = twins.swaps == 0;
     let mut shapes: std::collections::BTreeMap<(bool, u64, u32, i32), u32> = Default::default();
     // Routed shapes: (shape, key, title object, locked to view 0, to view 1).
-    let mut routed: Vec<((u64, u32, i32), usize, usize, bool, bool, bool)> = Vec::new();
+    let mut routed: Vec<((u64, u32, i32), usize, usize, bool, bool)> = Vec::new();
     for (this, pooled, texture) in live {
         // SAFETY: a plain query on a live resource.
         let desc = unsafe { texture.texture.GetDesc() };
@@ -585,7 +404,7 @@ pub(crate) fn plan_swap(host: &crate::host::Host, from: u8, to: u8) -> Swap {
             w[from][usize::from(!wrote)] = w[from][usize::from(!wrote)].saturating_add(1);
             w[from][usize::from(wrote)] = 0;
             let locked = |v: usize| w[v][0] >= ROUTE_STREAK && w[1 - v][1] >= ROUTE_STREAK;
-            routed.push(((desc.Width, desc.Height, desc.Format.0), key, this, locked(0), locked(1), wrote));
+            routed.push(((desc.Width, desc.Height, desc.Format.0), key, this, locked(0), locked(1)));
         }
         seen.insert(key);
         if let Some(t) = twins.by_host.get(&key)
@@ -624,57 +443,31 @@ pub(crate) fn plan_swap(host: &crate::host::Host, from: u8, to: u8) -> Swap {
             swap.restores.push((texture, back.clone()));
         }
     }
-    // A ping-pong pair: the title writes one member at each frame and reads the other as the previous
-    // result, by turns that owe nothing to which view is drawn. Following the turns (one member always
-    // written by the same view) held in fewer than half of the frames at a real frame rate (31 December
-    // 2026), and the light jumped each time. Both members are given the last result of the view that
-    // begins instead: whichever is read, it is its own.
+    // A ping-pong pair under A/B cadence: the title writes one member on
+    // view 0's frames, the other on view 1's, and reads the other member as
+    // the previous result. Each view's previous result goes to the member it
+    // reads: the restores of the two members are exchanged.
     let mut shapes_routed: Vec<(u64, u32, i32)> = routed.iter().map(|r| r.0).collect();
     shapes_routed.sort_unstable();
     shapes_routed.dedup();
     for shape in shapes_routed {
         let of: Vec<_> = routed.iter().filter(|r| r.0 == shape).collect();
         let (zero, one): (Vec<_>, Vec<_>) = (of.iter().filter(|r| r.3).collect(), of.iter().filter(|r| r.4).collect());
-        if let ([a], [b]) = (zero.as_slice(), one.as_slice()) {
-            let mut members = [a.1, b.1];
-            members.sort_unstable();
-            if twins.pairs.get(&shape).is_none_or(|p| p.members != members) {
-                tracing::info!(shape = format_args!("{}x{} f{}", shape.0, shape.1, shape.2), "TwinPort views: ping-pong pair known");
-                twins.pairs.insert(shape, Pair { members, last: [None; 2] });
+        let ([a], [b]) = (zero.as_slice(), one.as_slice()) else { continue };
+        let at = |key: usize| swap.restores.iter().position(|(live, _)| std::sync::Arc::as_ptr(live) as usize == key);
+        if let (Some(l), Some(r)) = (at(a.1), at(b.1)) {
+            let left = swap.restores[l].1.clone();
+            swap.restores[l].1 = swap.restores[r].1.clone();
+            swap.restores[r].1 = left;
+            twins.routed += 1;
+            if twins.routed.is_power_of_two() {
+                tracing::info!(
+                    from, to, routes = twins.routed,
+                    shape = format_args!("{}x{} f{}", shape.0, shape.1, shape.2),
+                    view0 = format_args!("{:#x}", a.2), view1 = format_args!("{:#x}", b.2),
+                    "TwinPort views: ping-pong history routed to each view (TWINPORT_ROUTE_PAIRS)"
+                );
             }
-        }
-        let Some(pair) = twins.pairs.get_mut(&shape) else { continue };
-        if !pair.members.iter().all(|m| of.iter().any(|r| r.1 == *m)) {
-            twins.pairs.remove(&shape);
-            continue;
-        }
-        let mut wrote = pair.members.iter().filter(|m| of.iter().any(|r| r.1 == **m && r.5));
-        // Both written: that view had several frames in a row, and both members are its own.
-        pair.last[from] = match (wrote.next(), wrote.next()) {
-            (Some(one), None) => Some(*one),
-            (None, _) => pair.last[from],
-            _ => None,
-        };
-        let Some(source) = pair.last[to]
-            .and_then(|key| twins.by_host.get(&key))
-            .filter(|t| t.held[to])
-            .and_then(|t| t.views[to].clone())
-        else {
-            continue;
-        };
-        let members = pair.members;
-        for (live, back) in &mut swap.restores {
-            if members.contains(&(std::sync::Arc::as_ptr(live) as usize)) {
-                *back = source.clone();
-            }
-        }
-        twins.routed += 1;
-        if twins.routed.is_power_of_two() {
-            tracing::info!(
-                from, to, routes = twins.routed, swaps = twins.swaps,
-                shape = format_args!("{}x{} f{}", shape.0, shape.1, shape.2),
-                "TwinPort views: each view's last result given back to it (TWINPORT_ROUTE_PAIRS)"
-            );
         }
     }
     twins.wrote.retain(|key, _| seen.contains(key));
@@ -1223,22 +1016,9 @@ pub(crate) fn record_split(
             list.ResourceBarrier(&[crate::host::transition(&composed, state, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
             state = D3D12_RESOURCE_STATE_RENDER_TARGET;
             let half = [band.right - band.left, band.bottom - band.top];
-            let full = [picture.Width as u32, picture.Height];
-            let pieces = if whole(layout) {
-                vec![Piece { at: [x as i32, y as i32], size: half, clip: ([x, y], half) }]
-            } else {
-                let bits = interface();
-                let pieces = interface_pieces(view, bits, band, [x, y], full);
-                if bits & (MENU | WHEEL) == 0 {
-                    scale_map(pieces, MAP_SCALE.load(Ordering::Relaxed), ([x, y], half))
-                } else {
-                    pieces
-                }
-            };
+            let (at, size) = if whole(layout) { ([x, y], half) } else { ([0, 0], [picture.Width as u32, picture.Height]) };
             for plane in planes {
-                for p in &pieces {
-                    crate::planes::record_at(host, list, &composed, p.at, p.size, p.clip, format, &plane.0.texture, plane.1, crate::planes::Layer::Overlay);
-                }
+                crate::planes::record_at(host, list, &composed, at, size, ([x, y], half), format, &plane.0.texture, plane.1, crate::planes::Layer::Overlay);
             }
         }
         list.ResourceBarrier(&[crate::host::transition(&composed, state, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
@@ -1744,94 +1524,6 @@ mod tests {
         // Odd sizes: the band fits the frame and the half fits the picture.
         let (b, at) = split_region(SECOND, TOP_BOTTOM, 1366, 767);
         assert!(b.bottom <= 767 && at[1] + (b.bottom - b.top) == 767);
-    }
-
-    /// The pixel of the interface a pixel of the window shows, of the last piece drawn there.
-    fn interface_at(pieces: &[Piece], px: i32, py: i32) -> Option<[i32; 2]> {
-        let p = pieces.iter().rev().find(|p| {
-            let ([l, t], [w, h]) = p.clip;
-            px >= l as i32 && py >= t as i32 && px < (l + w) as i32 && py < (t + h) as i32
-        })?;
-        Some([(px - p.at[0]) * 1920 / p.size[0] as i32, (py - p.at[1]) * 1080 / p.size[1] as i32])
-    }
-
-    #[test]
-    fn all_of_the_interface_is_in_the_first_players_half_and_none_in_the_other() {
-        for full @ [w, h] in [[1920, 1080], [3840, 2160]] {
-            for layout in [SIDE_BY_SIDE, TOP_BOTTOM] {
-                let (band, [x, y]) = split_region(MAIN, layout, w, h);
-                let half = [band.right - band.left, band.bottom - band.top];
-                for bits in [0, AIMING, WHEEL, MENU, MENU | WHEEL | AIMING] {
-                    let pieces = interface_pieces(MAIN, bits, band, [x, y], full);
-                    for p in &pieces {
-                        let ([l, t], [w, h]) = p.clip;
-                        assert!(l >= x && t >= y && l + w <= x + half[0] && t + h <= y + half[1]);
-                    }
-                    let (other, at) = split_region(SECOND, layout, w, h);
-                    assert!(interface_pieces(SECOND, bits, other, at, full).is_empty());
-                }
-                // As they play: each corner of the interface in that corner of the half, and nothing lost.
-                let pieces = interface_pieces(MAIN, 0, band, [x, y], full);
-                let area: u32 = pieces.iter().map(|p| p.clip.1[0] * p.clip.1[1]).sum();
-                assert_eq!(area, pieces[0].size[0] * pieces[0].size[1]);
-                let [r, b] = [(x + half[0]) as i32 - 1, (y + half[1]) as i32 - 1];
-                for (px, py, ix, iy) in [(0, 0, 0, 0), (r, 0, 1919, 0), (0, b, 0, 1079), (r, b, 1919, 1079)] {
-                    let [gx, gy] = interface_at(&pieces, px, py).unwrap();
-                    assert!((gx - ix).abs() <= 2 && (gy - iy).abs() <= 2, "{layout} {px} {py}: {gx} {gy}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_minimap_grows_and_shrinks_in_its_corner() {
-        for layout in [SIDE_BY_SIDE, TOP_BOTTOM] {
-            for (bits, percent) in [(0, 50), (0, 150), (AIMING, 50), (AIMING, 150)] {
-                let (band, [x, y]) = split_region(MAIN, layout, 1920, 1080);
-                let half = [band.right - band.left, band.bottom - band.top];
-                let before = interface_pieces(MAIN, bits, band, [x, y], [1920, 1080]);
-                let small = before.iter().find(|p| p.at[1] > 0 || layout == TOP_BOTTOM).unwrap().size;
-                let pieces = scale_map(before, percent, ([x, y], half));
-                for p in &pieces {
-                    let ([l, t], [w, h]) = p.clip;
-                    assert!(l >= x && t >= y && l + w <= x + half[0] && t + h <= y + half[1]);
-                }
-                let map = pieces.last().unwrap();
-                assert_eq!(map.size[0], (small[0] as f32 * f32::from(percent) / 100.0).round() as u32);
-                let b = (y + half[1]) as i32 - 1;
-                let [gx, gy] = interface_at(&pieces, 0, b).unwrap();
-                assert!(gx <= 2 && gy >= 1075, "{layout} {percent}: {gx} {gy}");
-                // The other corners stay as they were.
-                let [gx, gy] = interface_at(&pieces, (x + half[0]) as i32 - 1, y as i32).unwrap_or([1919, 0]);
-                assert!(gx >= 1915 && gy <= 4);
-            }
-        }
-    }
-
-    #[test]
-    fn the_crosshair_menus_and_wheel_are_in_the_middle_of_the_first_players_half() {
-        for (layout, centre) in [(SIDE_BY_SIDE, [480, 540]), (TOP_BOTTOM, [960, 270])] {
-            let (band, at) = split_region(MAIN, layout, 1920, 1080);
-            for bits in [AIMING, WHEEL, MENU, MENU | AIMING] {
-                let pieces = interface_pieces(MAIN, bits, band, at, [1920, 1080]);
-                let [cx, cy] = interface_at(&pieces, centre[0], centre[1]).unwrap();
-                assert!((958..=962).contains(&cx) && (538..=542).contains(&cy), "{layout} {bits}: {cx} {cy}");
-            }
-            // One crosshair: no piece but the one at full size shows the middle.
-            let aiming = interface_pieces(MAIN, AIMING, band, at, [1920, 1080]);
-            let small = |p: &&Piece| {
-                let ([l, t], [w, h]) = p.clip;
-                let [mx, my] = [p.at[0] + p.size[0] as i32 / 2, p.at[1] + p.size[1] as i32 / 2];
-                mx >= l as i32 && my >= t as i32 && mx < (l + w) as i32 && my < (t + h) as i32
-            };
-            assert_eq!(aiming.iter().filter(small).count(), 1);
-            // A menu is whole: its corners are shown.
-            let menu = interface_pieces(MAIN, MENU, band, at, [1920, 1080]);
-            let (left, top) = (menu[0].at[0], menu[0].at[1]);
-            assert_eq!(interface_at(&menu, left, top), Some([0, 0]));
-            let end = [left + menu[0].size[0] as i32 - 1, top + menu[0].size[1] as i32 - 1];
-            assert!(interface_at(&menu, end[0], end[1]).is_some());
-        }
     }
 
     #[test]

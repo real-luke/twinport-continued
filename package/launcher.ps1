@@ -7,14 +7,14 @@ function Find-VodkaReference($Target, $Requested) {
         $local = Join-Path $Target $LocalSettings
         if (Test-Path -LiteralPath $local -PathType Leaf) {
             $saved = (Read-VodkaConfig $local).vodkaDir
-            if ($saved -and (Test-Path -LiteralPath ([IO.Path]::Combine($saved, 'vodka-launcher.exe')) -PathType Leaf)) {
+            if ($saved -and (Test-Path -LiteralPath ([IO.Path]::Combine($saved, 'vodka-continued-launcher.exe')) -PathType Leaf)) {
                 $Requested = $saved
             }
         }
     }
     if (!$Requested) {
         $parent = Split-Path -Parent $Target
-        if (Test-Path -LiteralPath (Join-Path $parent 'vodka-launcher.exe') -PathType Leaf) {
+        if (Test-Path -LiteralPath (Join-Path $parent 'vodka-continued-launcher.exe') -PathType Leaf) {
             $Requested = $parent
         }
     }
@@ -24,16 +24,16 @@ function Find-VodkaReference($Target, $Requested) {
             $configured = (Read-VodkaConfig $default).paths.larpExe
             while ($configured) {
                 $configured = Split-Path -Parent $configured
-                if ($configured -and (Test-Path -LiteralPath (Join-Path $configured 'vodka-launcher.exe') -PathType Leaf)) {
+                if ($configured -and (Test-Path -LiteralPath (Join-Path $configured 'vodka-continued-launcher.exe') -PathType Leaf)) {
                     $Requested = $configured
                     break
                 }
             }
         }
     }
-    if (!$Requested) { $Requested = Read-FolderPath 'Dossier VODKA contenant vodka.exe et vodka-launcher.exe' }
+    if (!$Requested) { $Requested = Read-FolderPath 'Dossier VODKA Continued contenant vodka-continued.exe et vodka-continued-launcher.exe' }
     $root = (Resolve-Path -LiteralPath $Requested).ProviderPath
-    foreach ($exe in @('vodka.exe', 'vodka-launcher.exe')) {
+    foreach ($exe in @('vodka-continued.exe', 'vodka-continued-launcher.exe')) {
         if (!(Test-Path -LiteralPath (Join-Path $root $exe) -PathType Leaf)) { throw "VODKA file missing in ${root}: $exe" }
     }
     $root
@@ -67,13 +67,13 @@ function Set-CoopExternalMods($Preference, $Reference, $Enabled) {
 }
 
 function Assert-VodkaGameClosed($Cores) {
-    $game = Get-Process -Name 'vodka', 'vodka-coop' -ErrorAction SilentlyContinue |
+    $game = Get-Process -Name 'vodka-continued', 'vodka-coop' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path -in $Cores } | Select-Object -First 1
     if ($game) { throw 'Close the game before switching mode or removing co-op.' }
 }
 
 function Get-VodkaLauncher($Executable, $ConfigPath) {
-    Get-Process -Name 'vodka-launcher' -ErrorAction SilentlyContinue |
+    Get-Process -Name 'vodka-continued-launcher' -ErrorAction SilentlyContinue |
         Where-Object {
             $_.Path -and ($_.Path -eq $Executable -or (Find-VodkaConfig (Split-Path -Parent $_.Path)) -eq $ConfigPath)
         }
@@ -144,7 +144,7 @@ function Save-VodkaReference($Target, $Reference, $Game) {
 function Restore-VodkaSolo($Target, $Requested) {
     $reference = Find-VodkaReference $Target $Requested
     $config = Find-VodkaConfig $reference
-    $solo = Join-Path $reference 'vodka.exe'
+    $solo = Join-Path $reference 'vodka-continued.exe'
     Invoke-WithInstallLock $config {
         if (!(Test-Path -LiteralPath $config -PathType Leaf)) { return }
         $previous = (Read-VodkaConfig $config).paths.larpExe
@@ -152,7 +152,7 @@ function Restore-VodkaSolo($Target, $Requested) {
         if (!$previous -or [IO.Path]::GetFileName($previous) -ne 'vodka-coop.exe' -or
             !$previous.StartsWith($Target.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
         Assert-VodkaGameClosed @($solo, $previous)
-        Close-VodkaLauncher (Join-Path $reference 'vodka-launcher.exe') $config
+        Close-VodkaLauncher (Join-Path $reference 'vodka-continued-launcher.exe') $config
         Assert-VodkaGameClosed @($solo, $previous)
         Set-VodkaCore $config $previous $solo
         Write-Output 'The VODKA launcher is back on its Solo core.'

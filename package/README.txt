@@ -4,7 +4,7 @@ TwinPort 1.1.0 - local co-op for GTA VI on VODKA
 First stable version. Its automated tests ran on one PC with virtual
 controllers; the known limits are listed below and in the release.
 
-1. Unzip this TwinPort folder into your VODKA folder (the one with vodka.exe).
+1. Unzip this TwinPort folder into your VODKA Continued folder (the one with vodka-continued.exe).
 2. Open TwinPort\TwinPort.exe, choose the mode, click Play, then click
    Play in VODKA:
      Solo                                the original VODKA, no co-op
@@ -40,16 +40,16 @@ Updates (1.0)
   Tools > Go back to TwinPort (previous version) undoes the last update.
 - To turn the check off, write off in TwinPort\update-check.txt.
 - From 1.0.0 RC 1, do not use its updater (it has known defects), and
-  0.9.2 and older have none: unzip this version over them by hand once.
+  Earlier VODKA releases have no TwinPort updater: unzip this version over them by hand once.
 
-Works with VODKA 0.9.2 only (not 0.8.1), with the game build VODKA already runs.
+Works with VODKA Continued 1.1.5 only, with the game build VODKA Continued already runs.
 Open the VODKA launcher once before, so it knows your game folder.
 
 The first time, TwinPort copies the shader files from your VODKA folder and
 checks them against fixed SHA-256 fingerprints. Nothing is downloaded.
 
 The ScriptHook VI native table for game build 1794606036 is included
-(TwinPort\payload\0.9.2\shvi\natives\1794606036.json, unmodified):
+(TwinPort\payload\1.1.5\shvi\natives\1794606036.json, unmodified):
 GTA VI NativeDB from ScriptHook VI, CC BY 4.0, see licenses\ and
 THIRD_PARTY_NOTICES.md. SHA-256:
 4CF36D398780C4BC669EB61CEBBCDF2D92EB7C75423119FA1D4561264198F4F7
@@ -87,7 +87,7 @@ Split view (beta, two players)
 TwinPort Remote (experimental): player 2 on another PC
 - Your friend needs no GTA VI, no VODKA and no TwinPort: only the Remote
   client, a separate ZIP on the release page (or this file of yours:
-  TwinPort\payload\0.9.2\remote\TwinPortClient.exe).
+  TwinPort\payload\1.1.5\remote\TwinPortClient.exe).
 - Both PCs on the same local network. Not over the Internet, not through
   a VPN yet.
 - You: Options > Co-op - Remote, Play, then Play in VODKA. When TwinPort
@@ -157,11 +157,11 @@ At the wheel (players 2 to 4)
 Update from an earlier TwinPort
 - Close TwinPort and VODKA, then unzip this TwinPort folder over the old
   one and replace the files. Saves, settings, caches and mods stay as they
-  are. The first Play prepares the VODKA 0.9.2 files once. Tick "Load
+  are. The first Play prepares the VODKA Continued 1.1.5 files once. Tick "Load
   external mods" again if you used it. The old 0.7.1 or 0.7.2 folder in
   TwinPort\payload is no longer used and can stay.
 
-VODKA 0.9.2
+VODKA Continued 1.1.5
 - Its Rain Fix option, on by default, resumes your game on a fixed view:
   player 1 touches a stick to take control, then the others press START.
 - The game can freeze for about a second the first time you meet a new
@@ -171,7 +171,7 @@ VODKA 0.9.2
 
 Other mods
 - Tick "Load external mods" in TwinPort to load your VODKA mods folder in
-  co-op. Kerosene is not yet checked on VODKA 0.9.2.
+  co-op. Kerosene is not yet checked on VODKA Continued 1.1.5.
 - Use one camera mod at a time.
 
 Language

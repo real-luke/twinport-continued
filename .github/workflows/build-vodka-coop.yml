@@ -31,7 +31,7 @@ jobs:
       - name: Build vodka-coop.exe
         working-directory: vodka-src
         env:
-          VODKA_BUILD_ID: "1.1.0+vodka.0.9.2"
+          VODKA_BUILD_ID: "1.1.0+vodka.1.1.5"
         run: |
           cargo build --release --bin vodka --target x86_64-pc-windows-msvc
           $exe = "target\x86_64-pc-windows-msvc\release\vodka.exe"
@@ -90,7 +90,7 @@ jobs:
         run: |
           Copy-Item package/update/* update
           $try = Join-Path $env:RUNNER_TEMP 'Twin Port'
-          $payload = Join-Path $try 'payload/0.9.2'
+          $payload = Join-Path $try 'payload/1.1.5'
           New-Item -ItemType Directory -Force "$payload/shvi/plugins" | Out-Null
           Set-Content "$payload/vodka-coop.exe" old
           Set-Content "$payload/shvi/plugins/story_probe.asi" old
@@ -110,6 +110,6 @@ jobs:
           tag_name: v1.1.0-build.${{ github.run_number }}
           name: "TwinPort co-op update, build #${{ github.run_number }}"
           body: |
-            For TwinPort on VODKA 0.9.2. Close the game and TwinPort, extract `TwinPort-update.zip`, run `Install.cmd`.
+            For TwinPort on VODKA Continued 1.1.5. Close the game and TwinPort, extract `TwinPort-update.zip`, run `Install.cmd`.
           files: TwinPort-update.zip
           prerelease: true

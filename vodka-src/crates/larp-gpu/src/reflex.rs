@@ -1763,6 +1763,7 @@ pub(crate) fn submit_end_before_pace() {
 
 /// Publish the frame for Streamline and Frame Warp before preparing the picture.
 pub(crate) fn present_prepare() -> PresentFrame {
+    crate::antilag::end_of_frame();
     let Some(api) = api() else { return PresentFrame(0) };
     let mut frames = frames();
     let frame = frames.present_prepare(number, &mut |frame, kind| mark(api, frame, kind));
@@ -1792,6 +1793,10 @@ impl Drop for PresentFrame {
             frames().present_finish(self.0, &mut |frame, kind| mark(api, frame, kind));
         }
     }
+}
+
+pub(crate) fn present_finish(frame: PresentFrame) {
+    drop(frame);
 }
 
 /// The log's line of what was counted since the last, while the mode is on.

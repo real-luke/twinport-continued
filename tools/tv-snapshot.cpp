@@ -34,7 +34,7 @@ int wmain(int argc, wchar_t **argv) {
     for (int i = 0; i < 300; i++) StepRain();
     g_statusLoaded = true;
     g_status[L"vodkaDir"] = L"X";
-    g_status[L"version"] = L"0.9.2";
+    g_status[L"version"] = L"1.1.5";
     g_status[L"coopReady"] = L"yes";
     g_console.push_back({L"[OK] Controllers detected: 2", C_TERM});
     ReadMode();
@@ -85,7 +85,7 @@ int wmain(int argc, wchar_t **argv) {
     g_tvRow = TV_MODS;
     Shot(out + L"\\tv-mods.bmp");
     g_tvTitle = TF("launcher.log.failed", "Failed (code {0})", {L"1"});
-    g_tvMessage = L"Checking the co-op files...\n[!!] nvngx_dlss.dll not found next to vodka.exe\nReinstall VODKA's components with its launcher, then click Play again.";
+    g_tvMessage = L"Checking the co-op files...\n[!!] nvngx_dlss.dll not found next to vodka-continued.exe\nReinstall VODKA Continued's components with its launcher, then click Play again.";
     Shot(out + L"\\tv-error.bmp");
     printf(g_failed ? "%d check(s) failed\n" : "OK: TV screen logic, 4 pictures\n", g_failed);
     return g_failed ? 1 : 0;

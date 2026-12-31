@@ -120,59 +120,9 @@ impl BoardingButton {
     }
 }
 
-/// Another player's pause: their pad's slot plus one (0 none), and when, in milliseconds since [`now`] began.
-static PAUSE_BY: AtomicU32 = AtomicU32::new(0);
-static PAUSE_AT: AtomicU64 = AtomicU64::new(0);
-static LAST: std::sync::Mutex<[Option<PadState>; PADS]> = std::sync::Mutex::new([None; PADS]);
-
-fn now() -> u64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
-}
-
-/// The player on the pad `slot` has tapped Start.
-pub(super) fn pause(slot: u32) {
-    if slot < PADS as u32 {
-        PAUSE_AT.store(now(), Ordering::Relaxed);
-        PAUSE_BY.store(slot + 1, Ordering::Relaxed);
-    }
-}
-
-/// The title's pad `since` milliseconds after another player tapped Start: Start pressed for them, then
-/// their own pad beside the first player's for as long as the title is paused, so they can use its menu and
-/// leave it. False once it is over.
-fn paused_by(pad: &mut PadState, theirs: PadState, since: u64, silent: bool) -> bool {
-    if since < 120 {
-        pad.buttons |= super::MENU;
-    } else if silent {
-        pad.buttons |= theirs.buttons;
-        pad.left_trigger = pad.left_trigger.max(theirs.left_trigger);
-        pad.right_trigger = pad.right_trigger.max(theirs.right_trigger);
-        for (mine, other) in [
-            (&mut pad.left_x, theirs.left_x), (&mut pad.left_y, theirs.left_y),
-            (&mut pad.right_x, theirs.right_x), (&mut pad.right_y, theirs.right_y),
-        ] {
-            if other.abs() > mine.abs() {
-                *mine = other;
-            }
-        }
-    } else if since > 1500 {
-        return false;
-    }
-    true
-}
-
 pub(super) fn passenger(pad: &mut PadState) {
     if !active() {
         return;
-    }
-    let by = PAUSE_BY.load(Ordering::Relaxed);
-    if by != 0 {
-        let theirs = LAST.lock().unwrap_or_else(|e| e.into_inner())[by as usize - 1].unwrap_or_default();
-        let since = now().saturating_sub(PAUSE_AT.load(Ordering::Relaxed));
-        if !paused_by(pad, theirs, since, crate::coopview::title_silent()) {
-            PAUSE_BY.store(0, Ordering::Relaxed);
-        }
     }
     thread_local! {
         static BUTTON: std::cell::RefCell<BoardingButton> = Default::default();
@@ -233,7 +183,6 @@ pub(super) fn publish_title_rumble(low: u16, high: u16) {
 
 pub(super) fn exchange(pads: &[Option<PadState>; PADS], generations: &[u32; PADS]) -> Option<Route> {
     let page = (*PAGE)?;
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = *pads;
     page.sequence.fetch_add(1, Ordering::SeqCst);
     let mut connected = 0;
     for (index, pad) in pads.iter().enumerate() {
@@ -266,20 +215,6 @@ mod tests {
             assert_eq!(button.filter(&mut pad, redirect), request);
             assert_eq!(pad.buttons & super::super::Y != 0, native);
         }
-    }
-
-    #[test]
-    fn another_players_start_pauses_and_their_pad_works_the_menu() {
-        let theirs = PadState { buttons: 4, left_y: -1.0, ..Default::default() };
-        let mut pad = PadState::default();
-        assert!(paused_by(&mut pad, theirs, 10, false));
-        assert_eq!((pad.buttons, pad.left_y), (super::super::MENU, 0.0));
-        let mut pad = PadState { left_y: 0.2, ..Default::default() };
-        assert!(paused_by(&mut pad, theirs, 5000, true));
-        assert_eq!((pad.buttons, pad.left_y), (4, -1.0));
-        let mut pad = PadState::default();
-        assert!(!paused_by(&mut pad, theirs, 5000, false));
-        assert_eq!(pad, PadState::default());
     }
 
     #[test]

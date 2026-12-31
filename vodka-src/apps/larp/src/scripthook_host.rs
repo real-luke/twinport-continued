@@ -172,56 +172,8 @@ pub extern "C" fn vodka_coop_split_layout(layout: u32, keep_history: u32) {
     larp_hle::coopview::set_layout(u8::try_from(layout).unwrap_or(u8::MAX), keep_history & 1 != 0, keep_history & 2 != 0);
 }
 
-/// How the split shows the title's interface, at each tick (their end means a pause): bit 0 the first
-/// player aims, bit 2 their weapon wheel is open, bit 3 a menu of the title covers the screen. The
-/// title's own state of the last two goes before the script's guess. Answers 2 with the wheel open,
-/// 1 with it closed, 0 where the title cannot be asked.
-#[unsafe(no_mangle)]
-pub extern "C" fn vodka_coop_interface(bits: u32) -> u32 {
-    const WHEEL: u32 = 4;
-    const MENU: u32 = 8;
-    let wheel = larp_hle::mouselook::radial_wheel();
-    let mut bits = bits;
-    if let Some(open) = wheel {
-        bits = bits & !WHEEL | if open { WHEEL } else { 0 };
-        if larp_hle::mouselook::menu_or_paused().is_some() {
-            bits |= MENU;
-        }
-    }
-    larp_hle::coopview::set_interface(bits as u8);
-    wheel.map_or(0, |open| 1 + u32::from(open))
-}
-
-/// Choices of the co-op menu for the picture: the first player's minimap in percent of its size, and as
-/// bits: 0 the light's history kept per player (a test).
-#[unsafe(no_mangle)]
-pub extern "C" fn vodka_coop_options(map_percent: u32, bits: u32) {
-    larp_hle::coopview::set_map_scale(map_percent);
-    larp_hle::coopview::split_lux(bits & 1 != 0);
-}
-
-/// The player on the pad `slot` (0 to 3) has tapped Start: the title pauses, and takes their pad too
-/// until it goes on.
-#[unsafe(no_mangle)]
-pub extern "C" fn vodka_coop_pause(slot: u32) {
-    larp_hle::modules::gameinput::coop_pause(slot);
-}
-
-/// Whose ears the title's sound is heard with, at each tick of a split: `mode` 0 the title's own (its
-/// scene camera, which goes from one player to the other), 1 the first player, 2 the second; `positions`
-/// is the first player's camera then the second's, three numbers each (`hooks::listener`).
-///
-/// # Safety
-/// `positions` is null or points at six floats.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vodka_coop_listener(mode: u32, positions: *const f32) {
-    // SAFETY: by contract.
-    let positions = (!positions.is_null()).then(|| unsafe { positions.cast::<[f32; 6]>().read_unaligned() });
-    crate::hooks::set_listener(mode, positions);
-}
-
 /// Co-op asked for this run: `VICTORY_SCRIPTHOOK`, else the runner's own name.
-pub(crate) fn asked() -> anyhow::Result<bool> {
+fn asked() -> anyhow::Result<bool> {
     Ok(match std::env::var_os("VICTORY_SCRIPTHOOK") {
         Some(value) => value == "1",
         None => std::env::current_exe()?

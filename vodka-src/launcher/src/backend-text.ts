@@ -3,9 +3,15 @@ import { getLanguage, t } from './i18n'
 // The native launcher sends these formatted status strings over IPC. Localize
 // known messages for display only; the diagnostic log still receives the original.
 const formattedMessages: readonly [RegExp, string][] = [
+  [/^The native renderer is missing next to vodka-continued\.exe\./, 'The native renderer is missing next to vodka-continued.exe. Extract the complete vodka-continued-win64.zip again or choose Legacy under Settings → Graphics → Renderer.'],
+  [/^Your saves could not be backed up, so the native renderer was not started\./, 'Your saves could not be backed up, so the native renderer was not started. Free up space on their drive or choose Legacy under Settings → Graphics → Renderer.'],
   [/^VODKA could not resolve the import (\S+) \(0xC0000409\)\. See launcher\.log for details\.$/, 'VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.'],
   [/^containers\s+scanning for shaders \(files scanned: (\d+), unique shaders: (\d+), processed: (\d+)\)$/i, '{0} files scanned · {1} shaders found · {2} processed'],
   [/^This build needs an x86-64-v3 CPU\. Unavailable features: ([A-Z0-9., ]+)\.$/, 'This build needs an x86-64-v3 CPU. Unavailable features: {0}.'],
+  [/^(\d+) hardware errors logged by Windows \(WHEA-Logger\) in the last 7 days\. An unstable CPU or RAM \(overclock, XMP\/EXPO, PBO\) causes random crashes, often during shader preparation\. Reset the BIOS to defaults or lower the CPU clock before changing drivers\.$/, '{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.'],
+  [/^(Play|Prepare Shaders|NVIDIA Shader Profile) stopped after heap corruption was detected \(0xC0000374\)\. Include launcher\.log and the matching crash record if available\. The exit code alone does not identify which component corrupted memory\.$/, '{0} stopped after heap corruption was detected (0xC0000374). Include launcher.log and the matching crash record if available. The exit code alone does not identify which component corrupted memory.'],
+  [/^(Play|Prepare Shaders|NVIDIA Shader Profile) stopped on an access violation in d3d12core\.dll\+0x([0-9a-f]+) \(0xC0000005\)\. Share launcher\.log and crashes\.log\. Include the graphics driver version\.$/, '{0} stopped on an access violation in d3d12core.dll+0x{1} (0xC0000005). Share launcher.log and crashes.log. Include the graphics driver version.'],
+  [/^(Play|Prepare Shaders|NVIDIA Shader Profile) stopped on an access violation in d3d12core\.dll\+0x([0-9a-f]+) \(0xC0000005\)\. Share launcher\.log and crashes\.log\. Include the runner and vkd3d-proton versions\.$/, '{0} stopped on an access violation in d3d12core.dll+0x{1} (0xC0000005). Share launcher.log and crashes.log. Include the runner and vkd3d-proton versions.'],
   [/^Custom, up to (\d+) GB\.$/, 'Custom, up to {0} GB.'],
   [/^Custom and small \(up to (\d+) GB\)\. Shader preparation and the game can crash with 0xC0000005 \/ 0xC0000409 when it runs out\.$/, 'Custom and small (up to {0} GB). Shader preparation and the game can crash with 0xC0000005 / 0xC0000409 when it runs out.'],
   [/^Version ([\d.]+)\. Older than ([\d.]+): update for DLSS 4 \/ Frame Generation and fewer driver resets\.$/, 'Version {0}. Older than {1}: update for DLSS 4 / Frame Generation and fewer driver resets.'],
@@ -21,11 +27,11 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/\b(\d+) GB free on the shader cache drive\.$/, '{0} GB free on the shader cache drive.'],
   [/^Memory channels: (\d+) modules in (\d+) channels\.$/, 'Memory channels: {0} modules in {1} channels.'],
   [/^Firmware reports (\d+) modules on channel ([A-D0-9])\. Check the motherboard manual for dual-channel slot placement\.$/, 'Firmware reports {0} modules on channel {1}. Check the motherboard manual for dual-channel slot placement.'],
-  [/^Fetching checksums for v([^\s]+)…$/, 'Fetching checksums for v{0}…'],
-  [/^Downloading VODKA v([^\s]+)…$/, 'Downloading VODKA v{0}…'],
-  [/^Installing VODKA v([^\s]+)…$/, 'Installing VODKA v{0}…'],
+  [/^Fetching checksums for v(\S+(?: \S+)?)…$/, 'Fetching checksums for v{0}…'],
+  [/^Downloading Vodka Continued v(\S+(?: \S+)?)…$/, 'Downloading Vodka Continued v{0}…'],
+  [/^Installing Vodka Continued v(\S+(?: \S+)?)…$/, 'Installing Vodka Continued v{0}…'],
   // As `updater.rs` sends it: an ASCII hyphen and three dots.
-  [/^Installed v([^\s]+) - restarting VODKA\.\.\.$/, 'Updated to v{0} — restarting VODKA…'],
+  [/^Installed v(\S+(?: \S+)?) - restarting VODKA\.\.\.$/, 'Updated to v{0} — restarting VODKA…'],
   [/^Verifying (.+)$/, 'Verifying {0}'],
   [/^System managed, but only ([\d.]+) GB free on (.+?) — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455\.$/, "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."],
   [/^Custom and small \(up to (\d+) GB; commit limit ~(\d+) GB\)\. The game and shader compiler can crash with os error 1455 \/ 0xC0000409 when commit runs out\.$/, "Custom and small (up to {0} GB; commit limit ~{1} GB). The game and shader compiler can crash with os error 1455 / 0xC0000409 when commit runs out."],
@@ -50,6 +56,9 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^The NVIDIA driver profile "(.+)" turns DXR off for (.+), so the game cannot use ray tracing\.$/, 'The NVIDIA driver profile "{0}" turns DXR off for {1}, so the game cannot use ray tracing.'],
   [/^An NVIDIA predefined profile turns DXR off for (.+), so the game cannot use ray tracing\.$/, 'An NVIDIA predefined profile turns DXR off for {0}, so the game cannot use ray tracing.'],
   [/^(.+) inherits DXR Off from the NVIDIA global profile, so the game cannot use ray tracing\.$/, '{0} inherits DXR Off from the NVIDIA global profile, so the game cannot use ray tracing.'],
+  [/^bindings\.ini line (\d+): expected Key = Value$/, 'bindings.ini line {0}: expected Key = Value'],
+  [/^bindings\.ini line (\d+): invalid key: Unsupported key binding: (.+)$/, 'bindings.ini line {0}: unsupported key {1}'],
+  [/^bindings\.ini line (\d+): invalid (\w+)/, 'bindings.ini line {0}: invalid {1}'],
   [/^Select an existing \.(ini|dll) file$/, 'Select an existing .{0} file'],
   [/^Choose a data folder with a regular saves directory: (.+)$/, 'Choose a data folder with a regular saves directory: {0}'],
   [/^Unusable save containers: (.+)\. Choose another backup\.$/, 'Unusable save containers: {0}. Choose another backup.'],
@@ -61,6 +70,14 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/ Your previous VODKA saves were kept in (.+)\.$/, ' Your previous VODKA saves were kept in {0}.'],
 ]
 
+export function backendDownloadText(source: string): string | undefined {
+  const download = /^Could not download (.+)\. (HTTP error (\d{3})\.|Certificate verification failed\.|Check whether your network filter or antivirus is blocking the secure connection\.|Connection timed out\.|DNS lookup failed\.|Connection failed\.|Network request failed\.)$/.exec(source)
+  if (!download) return
+  const reason = download[3] ? t('HTTP error {0}.', download[3]) : t(download[2])
+  const name = download[1] === 'release metadata' ? t('release metadata') : download[1]
+  return t('Could not download {0}. {1}', name, reason)
+}
+
 export function backendText(source: string): string {
   // Keep the launcher's initial label in every language until the scan reports counters.
   if (/^containers\s+scanning for shaders$/i.test(source)) {
@@ -71,18 +88,20 @@ export function backendText(source: string): string {
   if (/^(?:RivaTuner Statistics Server \(RTSS\) |At one point the game waited 20 seconds or longer for the graphics card\.|The game may have timed out waiting for a frame or shader compilation\.|The game crashed inside the NVIDIA driver\.).*\n/.test(source)) {
     return source.split('\n').map(line => t(line)).join('\n')
   }
+  const variable = /^(LARP_\w+) (is set by the launcher\. Use its own setting instead\.|is listed twice\.)$/.exec(source)
+  if (variable) return t(`{0} ${variable[2]}`, variable[1])
   const conflict = /^The selected core differs from this installation\. Select (.+)\.$/.exec(source)
   if (conflict) return t('The selected core differs from this installation. Select {0}.', conflict[1])
   const script = /^Missing or linked launcher script: (.+)$/.exec(source)
   if (script) return t('Missing or linked launcher script: {0}', script[1])
-  const widePack = /^(?:Warning: )?shader-replace matches launcher build (\S+) \(9-bit wide-tile format\)\. The selected vodka\.exe (.+)$/.exec(source)
+  const widePack = /^(?:Warning: )?shader-replace matches launcher build (\S+) \(9-bit wide-tile format\)\. The selected vodka-continued\.exe (.+)$/.exec(source)
   if (widePack) {
     const other = /^is (.+?)\. Mixing tile formats across releases /.exec(widePack[2])
-    if (other) return t('shader-replace uses 9-bit tiles (build {0}). The selected vodka.exe is {1}. Mixing formats causes horizontal shadow striping and broken lighting. Use both from the same release.', widePack[1], other[1])
-    if (widePack[2].startsWith('has no matching release stamp (custom/dev build).')) return t('shader-replace uses 9-bit tiles (build {0}). This custom/dev vodka.exe has no matching stamp. Builds based on v0.8.1 or older cause horizontal shadow striping. If lighting looks wrong, restore the official vodka.exe from this release.', widePack[1])
+    if (other) return t('shader-replace uses 9-bit tiles (build {0}). The selected vodka-continued.exe is {1}. Mixing formats causes horizontal shadow striping and broken lighting. Use both from the same release.', widePack[1], other[1])
+    if (widePack[2].startsWith('has no matching release stamp (custom/dev build).')) return t('shader-replace uses 9-bit tiles (build {0}). This custom/dev vodka-continued.exe has no matching stamp. Builds based on v0.8.1 or older cause horizontal shadow striping. If lighting looks wrong, restore the official vodka-continued.exe from this release.', widePack[1])
   }
-  const incomplete = /^Incomplete bundled shader pack \((\d+) missing\) in (.+)\. This is the shader-replace folder next to the selected vodka\.exe: .*Missing files: (.+)$/.exec(source)
-  if (incomplete) return t('Incomplete bundled shader pack ({0} missing) in {1}. Restore the matching pack or select the new vodka.exe in Settings → Launcher → Folders → VODKA core. Missing files: {2}', incomplete[1], incomplete[2], incomplete[3])
+  const incomplete = /^Incomplete bundled shader pack \((\d+) missing\) in (.+)\. This is the shader-replace folder next to the selected vodka-continued\.exe: .*Missing files: (.+)$/.exec(source)
+  if (incomplete) return t('Incomplete bundled shader pack ({0} missing) in {1}. Restore the matching pack or select the new vodka-continued.exe in Settings → Launcher → Folders → VODKA core. Missing files: {2}', incomplete[1], incomplete[2], incomplete[3])
   const oldShaders = /^(?:Warning: )?The selected shader folder (.+) holds files from an older VODKA release\. This version cannot start with them, and reinstalling does not change the setting\. (.+)$/s.exec(source)
   if (oldShaders) return t('The selected shader folder {0} holds files from an older VODKA release. This version cannot start with them, and reinstalling does not change the setting.', oldShaders[1]) + ' ' + t(oldShaders[2])
   const override = /^The environment variable LARP_SHADER_REPLACE selects the shader folder (.+)\. Remove the variable and restart VODKA to use the bundled shaders\.$/s.exec(source)
@@ -94,9 +113,9 @@ export function backendText(source: string): string {
   const gpu = /^(\d+) adapter\(s\): (.+)\. Guest selection unverified\.$/.exec(source)
   if (gpu) return t('{0} adapter(s): {1}. Guest selection unverified.', gpu[1], gpu[2])
   // The expected directory can contain parentheses and is only shown here.
-  const missingShaders = /^Missing 'shader-replace' folder next to vodka\.exe \((.+)\)\. Extract the full vodka-win64\.zip archive \(including the shader-replace folder\) into one folder, not just the \.exe files\.$/.exec(source)
+  const missingShaders = /^Missing 'shader-replace' folder next to vodka-continued\.exe \((.+)\)\. Extract the full vodka-continued-win64\.zip archive \(including the shader-replace folder\) into one folder, not just the \.exe files\.$/.exec(source)
   if (missingShaders) {
-    return t('Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.') + ' (' + missingShaders[1] + ')'
+    return t('Missing shader-replace folder next to vodka-continued.exe. Extract the full vodka-continued-win64.zip archive (including shader-replace) into one folder.') + ' (' + missingShaders[1] + ')'
   }
   const singleKey = /^([A-Za-z0-9_]+) accepts only one key\. Remove extra bindings before saving\.$/.exec(source)
   if (singleKey) return t('{0}: {1}', singleKey[1], t('Keep only one key for this action.'))
@@ -106,11 +125,8 @@ export function backendText(source: string): string {
   if (source.endsWith(' · AMD Radeon (Experimental)')) {
     return source.replace(/AMD Radeon \(Experimental\)$/, () => t('AMD Radeon (Experimental)'))
   }
-  const download = /^Could not download (.+)\. (HTTP error (\d{3})\.|Certificate verification failed\.|Connection timed out\.|DNS lookup failed\.|Connection failed\.|Network request failed\.)$/.exec(source)
-  if (download) {
-    const reason = download[3] ? t('HTTP error {0}.', download[3]) : t(download[2])
-    return t('Could not download {0}. {1}', download[1], reason)
-  }
+  const download = backendDownloadText(source)
+  if (download) return download
   const missingReport = /^(.+)\. Open the run folder to inspect runner-errors\.log\.$/s.exec(source)
   if (missingReport) {
     const failure = /^VIrage failed \((.+)\)$/.exec(missingReport[1])
@@ -124,6 +140,8 @@ export function backendText(source: string): string {
       if (template.startsWith('Recommended for ') || template.startsWith('Matches the recommendation ')) {
         values[1] = t(values[1])
       }
+      // The name of the action that stopped.
+      if (template.startsWith('{0} stopped ')) values[0] = t(values[0])
       // The stage of a failed DXR query is a fixed word.
       if (template.startsWith('Could not be checked (')) values[0] = t(values[0])
       return t(template, ...values)

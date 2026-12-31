@@ -55,93 +55,6 @@ pub fn fence_wait(blake3_hex: &str, base: usize) {
     }
 }
 
-/// The title's sound reads the scene camera's position here (`TwinPort`'s trace of 1.0.0: the one
-/// reader of the getter on the sound's thread). In a split that camera goes from one player to the
-/// other at each frame.
-const LISTENER_CALL: usize = 0x10D_FC72;
-const LISTENER_CALL_BYTES: [u8; 5] = [0xE8, 0x49, 0x3B, 0xDE, 0x03];
-const SCENE_POSITION: usize = 0x4EC_37C0;
-static SCENE_POSITION_AT: AtomicUsize = AtomicUsize::new(0);
-/// The mode, and the six coordinates as bits; a reader may see parts of two ticks, a few centimetres.
-static LISTENER_MODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static LISTENER_AT: [std::sync::atomic::AtomicU32; 6] = [const { std::sync::atomic::AtomicU32::new(0) }; 6];
-
-pub fn set_listener(mode: u32, positions: Option<[f32; 6]>) {
-    let sound = positions.filter(|at| at.iter().all(|n| n.is_finite()));
-    if let Some(at) = sound {
-        for (to, n) in LISTENER_AT.iter().zip(at) {
-            to.store(n.to_bits(), Ordering::Relaxed);
-        }
-    }
-    LISTENER_MODE.store(if sound.is_some() && mode <= 2 { mode } else { 0 }, Ordering::Release);
-}
-
-/// The position the sound is heard from: the player's of `mode`. The title's own stays when it is
-/// neither player's camera (a scene of the story, a camera of the game).
-fn listener_position(mode: u32, own: [f32; 3], at: [f32; 6]) -> Option<[f32; 3]> {
-    let players = [[at[0], at[1], at[2]], [at[3], at[4], at[5]]];
-    let near = |p: &[f32; 3]| p.iter().zip(own).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() < 36.0;
-    if !players.iter().any(near) {
-        return None;
-    }
-    players.get(usize::try_from(mode).ok()?.checked_sub(1)?).copied()
-}
-
-/// # Safety
-/// The title's call, with room for its position (three floats at least).
-unsafe extern "system" fn scene_position(out: *mut f32) {
-    // SAFETY: the getter's address in this build's image, set before the title ran.
-    unsafe {
-        let read: unsafe extern "system" fn(*mut f32) = std::mem::transmute(SCENE_POSITION_AT.load(Ordering::Relaxed));
-        read(out);
-    }
-    let mode = LISTENER_MODE.load(Ordering::Acquire);
-    if mode == 0 || out.is_null() {
-        return;
-    }
-    // SAFETY: by contract, and just written.
-    let own = unsafe { out.cast::<[f32; 3]>().read_unaligned() };
-    let at = std::array::from_fn(|i| f32::from_bits(LISTENER_AT[i].load(Ordering::Relaxed)));
-    if let Some(position) = listener_position(mode, own, at) {
-        // SAFETY: as above.
-        unsafe { out.cast::<[f32; 3]>().write_unaligned(position) };
-    }
-}
-
-/// Co-op: the sound can be heard from the player chosen in the menu (`vodka_coop_listener`).
-/// `TWINPORT_LISTENER=0` leaves the title's.
-pub fn listener(blake3_hex: &str, base: usize) {
-    if blake3_hex != WATCHDOG_BUILD
-        || std::env::var("TWINPORT_LISTENER").as_deref() == Ok("0")
-        || !crate::scripthook_host::asked().unwrap_or(false)
-    {
-        return;
-    }
-    SCENE_POSITION_AT.store(base + SCENE_POSITION, Ordering::Relaxed);
-    // SAFETY: this exact image, before the title runs; the call's bytes are compared first, and the
-    // hook has the getter's signature.
-    match unsafe {
-        larp_loader::call_site(base + LISTENER_CALL, &LISTENER_CALL_BYTES, scene_position as *const () as usize)
-    } {
-        Ok(()) => tracing::info!("TwinPort: the sound can follow either player"),
-        Err(error) => tracing::warn!(%error, "TwinPort: the sound stays with the title's camera"),
-    }
-}
-
-#[cfg(test)]
-mod listener_tests {
-    use super::listener_position;
-
-    #[test]
-    fn the_sound_follows_the_player_chosen_but_not_out_of_a_scene() {
-        let at = [0.0, 0.0, 0.0, 50.0, 0.0, 0.0];
-        assert_eq!(listener_position(1, [50.0, 1.0, 0.0], at), Some([0.0; 3]));
-        assert_eq!(listener_position(2, [1.0, 0.0, 0.0], at), Some([50.0, 0.0, 0.0]));
-        assert_eq!(listener_position(2, [900.0, 0.0, 0.0], at), None);
-        assert_eq!(listener_position(0, [0.0; 3], at), None);
-    }
-}
-
 const WATCHDOG_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
 
 mod watchdog_table;
@@ -661,8 +574,9 @@ fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
 /// at title+0x247AF2D).
 ///
 /// Each set has two RGBA8 buffers in 128x128 tiles of 64 KiB. The title
-/// uses a 4K UI plane below 4K and none at 4K. With VI-Ultrawide applied
-/// the UI can have its own scale, and the leftover check is disabled.
+/// uses a 4K UI plane below 4K and none at 4K, unless asked
+/// (`larp_game::settings::plane_at_4k`). With VI-Ultrawide applied the UI can
+/// have its own scale, and the leftover check is disabled.
 fn backbuffer_budget(
     c: &larp_game::hooks::Capacities,
     base: usize,
@@ -671,7 +585,7 @@ fn backbuffer_budget(
 ) {
     let sites = c.backbuffer_budget;
     let early = budget_now(larp_hle::settings::output_size())
-        .map(|(w, h)| ((w, h), patch_backbuffer_budget(&sites, base, w, h, split_ui_plane((w, h)))));
+        .map(|(w, h)| ((w, h), patch_backbuffer_budget(&sites, base, w, h, None)));
     // The first settings apply settles any pending resolution. Patch each
     // site once and only certify the actual output for Series S DLAA.
     larp_hle::settings::on_output(move |w, h| {
@@ -680,14 +594,10 @@ fn backbuffer_budget(
         crate::evidence::startup_output(w, h);
         let ready = match early {
             Some((size, patched)) => patched && size == (w, h),
-            None => patch_backbuffer_budget(&sites, base, w, h, ui.or_else(|| split_ui_plane((w, h)))),
+            None => patch_backbuffer_budget(&sites, base, w, h, ui),
         };
         if enlarged && ready {
             larp_hle::dlss::render_pools_ready(w, h);
-        }
-        if ui.is_none() && let Some(plane) = split_ui_plane((w, h)) {
-            tracing::info!(ready, "TwinPort: the interface on a plane of its own at 4K, for the split screen");
-            return ready.then_some(plane);
         }
         approved_ui_plane(
             ui,
@@ -696,18 +606,6 @@ fn backbuffer_budget(
             larp_ultrawide::enable_ui_plane,
         )
     });
-}
-
-/// TwinPort: at 4K the title draws its interface straight into the picture, where a split screen
-/// can only crop it. Co-op asks for the plane every other output has, to lay it out in a half
-/// (`larp_gpu::coopview`). `TWINPORT_UI_PLANE=0` leaves 4K as the title has it.
-fn split_ui_plane(output: (u32, u32)) -> Option<(u32, u32)> {
-    static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    (output == (3840, 2160)
-        && *WANTED.get_or_init(|| {
-            std::env::var("TWINPORT_UI_PLANE").as_deref() != Ok("0") && crate::scripthook_host::asked().unwrap_or(false)
-        }))
-    .then_some((3840, 2160))
 }
 
 // Only a settled hosted target has a UI extent. The map stubs and the
@@ -739,12 +637,12 @@ fn backbuffer_target(
     }
 }
 
-fn backbuffer_budget_for(w: u32, h: u32, ui: Option<(u32, u32)>) -> Option<u32> {
+fn backbuffer_budget_for(w: u32, h: u32, ui: Option<(u32, u32)>, plane_at_4k: bool) -> Option<u32> {
     if w == 0 || h == 0 {
         return None;
     }
     let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    let ui_plane = if ui.is_none() && (w, h) == (3840, 2160) {
+    let ui_plane = if ui.is_none() && (w, h) == (3840, 2160) && !plane_at_4k {
         0
     } else {
         let (ui_w, ui_h) = ui.unwrap_or_else(|| larp_game::settings::ui_plane(w, h));
@@ -761,7 +659,7 @@ fn patch_backbuffer_budget(
     h: u32,
     ui: Option<(u32, u32)>,
 ) -> bool {
-    let Some(size) = backbuffer_budget_for(w, h, ui) else { return false };
+    let Some(size) = backbuffer_budget_for(w, h, ui, larp_game::settings::plane_at_4k()) else { return false };
     let mut patched = 0;
     for &(rva, opcode, stock) in sites {
         let code = |n: u32| {
@@ -1495,13 +1393,19 @@ pub fn render_phases_create(blake3_hex: &str, base: usize) {
 /// `frame_game_state_ingame_tick_q` as it was.
 static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 
-/// Start Reflex simulation after the driver's sleep. The frame heap flip
-/// ends it before render synchronization. Tick return covers ticks with no flip.
+/// In place of `frame_game_state_ingame_tick_q(state)`: the driver's Anti-Lag
+/// 2 update just before the tick reads the pad (`larp_gpu::antilag`), then
+/// the driver's sleep with the start of a frame's simulation and that
+/// simulation's end (`larp_gpu::reflex`).
+///
+/// Anti-Lag 2 goes first, as the SDK asks for its `Update` immediately
+/// before the input is read.
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     #[cfg(feature = "diagnostics")]
     larp_gpu::ticks::entered();
+    larp_hle::antilag::tick_start();
     larp_hle::reflex::tick_begin();
     #[cfg(feature = "diagnostics")]
     larp_gpu::ticks::calling();
@@ -1524,7 +1428,6 @@ extern "system" fn frame_token_posting(token: u64) -> u64 {
     // SAFETY: the function as it was.
     let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
     larp_hle::reflex::frame_posted(token);
-    larp_hle::coopview::frame_posted(token);
     larp_hle::dlss::render_frame_begins();
     stream_speed::frame();
     original(token)
@@ -4073,21 +3976,24 @@ mod backbuffer_budget_tests {
     #[test]
     fn budgets_match_the_title_at_every_listed_output() {
         // Series X stock (two 4K buffers) and Series S stock (1080p + the UI plane's 4K set).
-        assert_eq!(backbuffer_budget_for(3840, 2160, None), Some(0x0400_0000));
-        assert_eq!(backbuffer_budget_for(1920, 1080, None), Some(0x0520_0000));
-        assert_eq!(backbuffer_budget_for(2560, 1440, None), Some(0x05E0_0000));
-        assert_eq!(backbuffer_budget_for(1664, 936, None), Some(0x04E0_0000));
-        assert_eq!(backbuffer_budget_for(1280, 720, None), Some(0x0480_0000));
-        assert_eq!(backbuffer_budget_for(0, 0, None), None);
+        assert_eq!(backbuffer_budget_for(3840, 2160, None, false), Some(0x0400_0000));
+        // LARP_4K_UI_PLANE=1 adds the interface's own 4K set.
+        assert_eq!(backbuffer_budget_for(3840, 2160, None, true), Some(0x0800_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1080, None, true), Some(0x0520_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1080, None, false), Some(0x0520_0000));
+        assert_eq!(backbuffer_budget_for(2560, 1440, None, false), Some(0x05E0_0000));
+        assert_eq!(backbuffer_budget_for(1664, 936, None, false), Some(0x04E0_0000));
+        assert_eq!(backbuffer_budget_for(1280, 720, None, false), Some(0x0480_0000));
+        assert_eq!(backbuffer_budget_for(0, 0, None, false), None);
     }
 
     #[test]
     fn budgets_at_16_10_hold_the_larger_ui_plane() {
         // The output's two buffers and the UI plane's two at 3840x2400, or
         // 3878x2424 (31x19 tiles) with the native-scale pause map adjustment.
-        assert_eq!(backbuffer_budget_for(2560, 1600, None), Some(0x0680_0000));
-        assert_eq!(backbuffer_budget_for(1920, 1200, None), Some(0x05A0_0000));
-        assert_eq!(backbuffer_budget_for(3840, 2400, None), Some(0x0920_0000));
+        assert_eq!(backbuffer_budget_for(2560, 1600, None, false), Some(0x0680_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1200, None, false), Some(0x05A0_0000));
+        assert_eq!(backbuffer_budget_for(3840, 2400, None, false), Some(0x0920_0000));
     }
 
     #[test]
@@ -4115,10 +4021,10 @@ mod backbuffer_budget_tests {
         ] {
             let ui = larp_ultrawide::ui_size((w, h));
             assert_eq!(ui, larp_game::settings::ui_plane(w, h));
-            assert_eq!(backbuffer_budget_for(w, h, Some(ui)), Some(expected), "{w}x{h}");
+            assert_eq!(backbuffer_budget_for(w, h, Some(ui), false), Some(expected), "{w}x{h}");
         }
-        assert_eq!(backbuffer_budget_for(3440, 1440, Some((6450, 2700))), Some(0x0B60_0000));
-        assert_eq!(backbuffer_budget_for(3840, 2160, Some((3840, 2160))), Some(0x0800_0000));
+        assert_eq!(backbuffer_budget_for(3440, 1440, Some((6450, 2700)), false), Some(0x0B60_0000));
+        assert_eq!(backbuffer_budget_for(3840, 2160, Some((3840, 2160)), false), Some(0x0800_0000));
     }
 
     #[test]

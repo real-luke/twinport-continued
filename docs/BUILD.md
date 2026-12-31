@@ -2,17 +2,17 @@
 
 `TwinPort-1.1.0-source.zip`, published with the release, holds the complete corresponding source of every binary in `TwinPort-1.1.0-win64.zip`:
 
-TwinPort 1.1.0 builds the VODKA core from VODKA 0.9.2 with the TwinPort changes (build ID `1.1.0+vodka.0.9.2`, with the independent views, the per-view auto exposure and the NVENC encoder of TwinPort Remote), the in-game plugin, `shvi_core.dll`, the launcher (TwinPort.exe) and the Remote client.
+TwinPort builds the VODKA Continued 1.1.5 core with the TwinPort changes (build ID `1.1.0+vodka.1.1.5`, with the independent views, the per-view auto exposure and the NVENC encoder of TwinPort Remote), the in-game plugin, `shvi_core.dll`, the launcher (TwinPort.exe) and the Remote client.
 
 | Binary in the download | Built from (folder in the source archive) | License |
 |---|---|---|
 | `TwinPort.exe` | `launcher/` | MIT |
-| `payload/0.9.2/vodka-coop.exe` | `vodka-092/`: VODKA [`330ec30`](https://github.com/skuza-oss/vodka/tree/330ec3044bb28214297d22537148ecd81efd78fd), tag `v0.9.2` (0.9.2) + `patches/vodka-0.9.2-coop.patch`, already applied | GPL-3.0-or-later |
-| `payload/0.9.2/shvi/shvi_core.dll` | `deps/scripthook-vi/` and `deps/minhook/` (both patched), `deps/imgui/`, `deps/zycore/`, `deps/zydis/` | GPL-3.0-or-later, BSD-2-Clause, MIT |
-| `payload/0.9.2/shvi/plugins/story_probe.asi` | `plugin/` with the ScriptHook VI SDK of `deps/scripthook-vi/` | GPL-3.0-or-later |
+| `payload/1.1.5/vodka-coop.exe` | `vodka-src/`: VODKA Continued `c978c8851fe659db5a63454476f54d959ac47920`, tag `vodka-continued-1.1.5`, + `patches/vodka-1.1.5-coop.patch`, already applied | GPL-3.0-or-later |
+| `payload/1.1.5/shvi/shvi_core.dll` | `deps/scripthook-vi/` and `deps/minhook/` (both patched), `deps/imgui/`, `deps/zycore/`, `deps/zydis/` | GPL-3.0-or-later, BSD-2-Clause, MIT |
+| `payload/1.1.5/shvi/plugins/story_probe.asi` | `plugin/` with the ScriptHook VI SDK of `deps/scripthook-vi/` | GPL-3.0-or-later |
 | `app/*.ps1` | `package/` (shipped as source) | GPL-3.0-or-later |
 
-`vendor/` holds every Rust crate pinned by `vodka-092/Cargo.lock`, so the build runs offline. Upstream revisions of the C/C++ dependencies:
+`vendor/` holds every Rust crate pinned by `vodka-src/Cargo.lock`, so the build runs offline. Upstream revisions of the C/C++ dependencies:
 
 | Dependency | Revision |
 |---|---|
@@ -22,7 +22,7 @@ TwinPort 1.1.0 builds the VODKA core from VODKA 0.9.2 with the TwinPort changes 
 | Zycore | [`0b2432ce`](https://github.com/zyantific/zycore-c/tree/0b2432ced0884fd152b471d97ecf0258ff4d859f) |
 | Zydis | [`a2278f1d`](https://github.com/zyantific/zydis/tree/a2278f1d254e492f6a6b39f6cb5d1f5d515659dc) |
 
-The patched folders hold the patches already applied. The VODKA folder leaves out upstream's `.github/` folder (CI files and an image), which the build does not use. VODKA 0.9.2 is the final VODKA release (commit `330ec3044bb28214297d22537148ecd81efd78fd`).
+The patched source archive holds VODKA Continued 1.1.5 at source commit `c978c8851fe659db5a63454476f54d959ac47920`, with the TwinPort co-op patch applied.
 
 ## Tools
 
@@ -37,13 +37,13 @@ $root = (Get-Location).Path
 subst Z: $root
 $env:DXC = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
 $env:CARGO_PROFILE_RELEASE_DEBUG = '0'
-$env:CARGO_TARGET_DIR = 'Z:\rust-release-092'
-$env:VODKA_BUILD_ID = '1.1.0+vodka.0.9.2'
+$env:CARGO_TARGET_DIR = 'Z:\rust-release-115'
+$env:VODKA_BUILD_ID = '1.1.0+vodka.1.1.5'
 # The release read the crates from Cargo's cache: the third remap gives vendor/ the same path in the binary.
 $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-cpu=x86-64-v3', '--remap-path-prefix=Z:\=/build/vodka-coop/', '--remap-path-prefix=Z:/=/build/vodka-coop/',
   '--remap-path-prefix=Z:\vodka-090\..\vendor=/build/vodka-coop/cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f',
   '-C', 'link-arg=/PDBALTPATH:vodka-coop.pdb') -join [char]31
-Push-Location Z:\vodka-092
+Push-Location Z:\vodka-115
 cargo build --locked --offline --release -p larp --target x86_64-pc-windows-msvc
 cargo test --locked --offline --release -p larp-hle --lib modules::gameinput --target x86_64-pc-windows-msvc
 Pop-Location
@@ -69,7 +69,7 @@ The Remote client: in a Python 3.14 virtual environment, `pip install aiortc==1.
 powershell -ExecutionPolicy Bypass -File labs\remote\build.ps1 -Destination out\remote -SitePackages <venv>\Lib\site-packages
 ```
 
-Outputs: `rust-release-092\…\release\vodka.exe` (VODKA 0.9.2 core), `out\core\shvi_core.dll`, `out\plugin\story_probe.asi`, `build\launcher\TwinPort.exe` and `out\remote\TwinPortClient.exe`.
+Outputs: `rust-release-115\…\release\vodka.exe` (VODKA Continued 1.1.5 core), `out\core\shvi_core.dll`, `out\plugin\story_probe.asi`, `build\launcher\TwinPort.exe` and `out\remote\TwinPortClient.exe`.
 
 ## Comparing with the release
 
@@ -81,11 +81,11 @@ Checked for 0.6.0 by rebuilding everything from `TwinPort-0.6.0-source.zip` with
 
 ## Assembling the download
 
-`package/stage.ps1` builds the `TwinPort` folder for VODKA 0.9.2. It takes the binaries above and the official VODKA 0.9.2 release (zip or extracted folder), whose fingerprints it checks. It copies the native table (`-NativeTable`, checked against its SHA-256) into the payload, and records the SHA-256 of VODKA's shader replacements without copying them: TwinPort copies those from the player's VODKA folder at first launch.
+`package/stage.ps1` builds the `TwinPort` folder for VODKA Continued 1.1.5. It takes the binaries above and the official `vodka-continued-win64.zip` (or extracted folder), whose fingerprints it checks. It copies the native table (`-NativeTable`, checked against its SHA-256) into the payload, and records the SHA-256 of VODKA Continued's shader replacements without copying them: TwinPort copies those from the player's VODKA folder at first launch.
 
 ```powershell
-package\stage.ps1 -Destination dist\stage\TwinPort -UpstreamZip <official VODKA 0.9.2 vodka-win64.zip> `
-  -HostExe rust-release-092\x86_64-pc-windows-msvc\release\vodka.exe -CoreDll out\core\shvi_core.dll `
+package\stage.ps1 -Destination dist\stage\TwinPort -UpstreamZip <official VODKA Continued 1.1.5 vodka-continued-win64.zip> `
+  -HostExe rust-release-115\x86_64-pc-windows-msvc\release\vodka.exe -CoreDll out\core\shvi_core.dll `
   -PluginAsi out\plugin\story_probe.asi -NativeTable <native_table_full.json from ScriptHook VI 78032d49> `
   -LauncherExe build\launcher\TwinPort.exe -RemoteExe out\remote\TwinPortClient.exe
 ```

@@ -5,9 +5,9 @@ $files = [ordered]@{ 'vodka-coop.exe' = 'vodka-coop.exe'; 'shvi/plugins/story_pr
 
 if (!$TwinPort) {
     $TwinPort = @("$PSScriptRoot\..", $PSScriptRoot, 'D:\Games\Grand Theft Auto VI\TwinPort') |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'payload\0.9.2\hashes.json') } | Select-Object -First 1
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'payload\1.1.5\hashes.json') } | Select-Object -First 1
 }
-while (!$TwinPort -or !(Test-Path -LiteralPath (Join-Path $TwinPort 'payload\0.9.2\hashes.json'))) {
+while (!$TwinPort -or !(Test-Path -LiteralPath (Join-Path $TwinPort 'payload\1.1.5\hashes.json'))) {
     $TwinPort = (Read-Host 'Path of your TwinPort folder (the one with TwinPort.exe)').Trim('"', ' ')
 }
 $TwinPort = (Resolve-Path -LiteralPath $TwinPort).ProviderPath
@@ -15,7 +15,7 @@ if (Get-Process -Name 'vodka-coop', 'TwinPort' -ErrorAction SilentlyContinue) {
     throw 'Close the game and TwinPort first, then run this again.'
 }
 
-$payload = Join-Path $TwinPort 'payload\0.9.2'
+$payload = Join-Path $TwinPort 'payload\1.1.5'
 $list = Join-Path $payload 'hashes.json'
 $backup = Join-Path $TwinPort ('backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 [void][IO.Directory]::CreateDirectory($backup)

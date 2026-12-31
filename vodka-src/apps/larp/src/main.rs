@@ -14,6 +14,7 @@ mod hooks;
 mod inspect;
 mod mips;
 mod mods;
+mod op98;
 mod pieces;
 mod rain;
 mod record_room;
@@ -300,12 +301,17 @@ enum Console {
     SeriesS,
 }
 
+#[cfg(windows)]
+#[path = "../../../native/bridge.rs"]
+mod native_bridge;
+
 fn main() -> Result<()> {
+    op98::register();
     #[cfg(windows)]
     tune_allocator();
-    // TwinPort Labs, diagnostic: the official launcher always passes LARP_RT=hardware, so
-    // TWINPORT_RT=off is how a test turns ray tracing off. Set before anything reads LARP_RT,
-    // and before the logger starts its writer thread.
+    #[cfg(windows)]
+    native_bridge::dispatch(None);
+    // TwinPort Labs: set before any runtime thread reads these values.
     let twinport_rt = std::env::var("TWINPORT_RT").ok();
     if let Some(rt) = &twinport_rt {
         // SAFETY: first lines of main, no other thread has started yet.
@@ -414,7 +420,7 @@ fn main() -> Result<()> {
                     validated_cache: None,
                     validate,
                     jobs: jobs.unwrap_or_else(|| {
-                        std::thread::available_parallelism().map_or(4, usize::from)
+                        larp_core::processors().map_or(4, usize::from)
                     }),
                     check_placement,
                     promoted_only,
@@ -480,15 +486,16 @@ fn main() -> Result<()> {
         } => {
             // Mods load before the title is mapped and started, as LarpCity's do.
             if execute {
+                run::remember_window(&exe);
                 #[cfg(windows)]
                 let coop = scripthook_host::configure_for_run()?;
                 #[cfg(not(windows))]
                 let coop = false;
-                run::remember_window(&exe);
                 mods::start_ultrawide(exe.parent());
                 if !coop {
                     mods::load_mods();
                 }
+                larp_hle::modules::gameinput::ask_devices_early();
             }
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }

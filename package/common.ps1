@@ -22,16 +22,16 @@ function Find-ConfiguredGame {
     }
 }
 
-# The payload is payload\<version>, chosen from the SHA-256 of the reference vodka.exe listed in
-# versions.json. This TwinPort lists VODKA 0.9.2 only.
+# The payload is payload\<version>, chosen from the SHA-256 of the reference vodka-continued.exe listed in
+# versions.json. This TwinPort lists VODKA Continued 1.1.5 only.
 function Get-CoopPayload($Target, $Reference) {
     $version = Get-VodkaVersion $Target $Reference
-    if (!$version) { throw "This TwinPort needs VODKA 0.9.2. Update VODKA, then click Play again. Folder: $Reference" }
+    if (!$version) { throw "This TwinPort needs VODKA Continued 1.1.5. Update VODKA, then click Play again. Folder: $Reference" }
     Join-Path (Join-Path $Target 'payload') $version
 }
 
 function Get-VodkaVersion($Target, $Reference) {
-    $hash = (Get-FileHash -LiteralPath (Join-Path $Reference 'vodka.exe') -Algorithm SHA256).Hash
+    $hash = (Get-FileHash -LiteralPath (Join-Path $Reference 'vodka-continued.exe') -Algorithm SHA256).Hash
     (Get-Content -Raw -LiteralPath (Join-Path $Target 'versions.json') | ConvertFrom-Json).$hash
 }
 
@@ -46,7 +46,7 @@ function Complete-CoopPayload($Payload, $Reference, $Hashes) {
         if ($file.Name -like 'shader-replace/*' -and $Reference) {
             # An older VODKA updater can leave out shader binding files (.cbvs, .srvs, .tsrvs, .tuavs).
             if (!(Test-Path -LiteralPath (Join-Path $Reference $file.Name) -PathType Leaf)) {
-                throw "Your VODKA folder is missing $($file.Name). Run VODKA-Setup.exe or extract the full official vodka-win64.zip 0.9.2 into your VODKA folder (saves and settings are kept), then click Play again."
+                throw "Your VODKA folder is missing $($file.Name). Run vodka-continued-launcher.exe or extract the full official vodka-continued-win64.zip 1.1.5 into your VODKA folder (saves and settings are kept), then click Play again."
             }
             Copy-Item -LiteralPath (Join-Path $Reference $file.Name) -Destination $part
         } else { continue }
