@@ -186,7 +186,7 @@ jobs:
           Expand-Archive -Path artifacts\remote\TwinPort-Remote-Client-1.1.0-win64.zip -DestinationPath $remoteClient
           powershell -NoProfile -ExecutionPolicy Bypass -File package\stage.ps1 `
             -Destination dist\stage\TwinPort `
-            -UpstreamHashes package\vodka-continued-1.1.5-hashes.json `
+            -UpstreamHashes "$env:GITHUB_WORKSPACE\package\vodka-continued-1.1.5-hashes.json" `
             -HostExe artifacts\runner\vodka-coop.exe `
             -CoreDll out\core\shvi\Release\shvi_core.dll `
             -PluginAsi artifacts\plugin\story_probe.asi `

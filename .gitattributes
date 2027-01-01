@@ -1,2 +1,4 @@
 # SDL reads this file as shipped: keep the bytes tried in game (LF), whatever core.autocrlf says.
 package/gamecontrollerdb.txt text eol=lf
+# Hash-pinned metadata must remain byte-identical on Windows checkouts.
+package/vodka-continued-1.1.5-hashes.json -text
