@@ -155,7 +155,7 @@ jobs:
           Invoke-WebRequest `
             -Uri 'https://github.com/tadikwa/twinport/releases/download/v1.0.0/TwinPort-1.0.0-source.zip' `
             -OutFile $sourceZip
-          if ((Get-FileHash $sourceZip -Algorithm SHA256).Hash -ne 'DD76A5142B2F3E1EEDFAA9FC3614E712F1D83872BFB00962DC0E37C958C1252') {
+          if ((Get-FileHash $sourceZip -Algorithm SHA256).Hash -ne 'DD76A5142B2F3E1EEDFAAAF9C3614E712F1D83872BFB00962DC0E37C958C1252') {
             throw 'Pinned ScriptHook VI build source archive checksum mismatch.'
           }
           $sourceRoot = Join-Path $env:RUNNER_TEMP 'TwinPort-1.0.0-source'
