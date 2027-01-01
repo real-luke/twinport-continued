@@ -98,7 +98,7 @@ TwinPort Remote (experimental): player 2 on another PC
 - They hear the game (M or the sound button mutes it) and feel the
   vibration in their controller. Use a headset if you also talk: the
   client plays the same sound as your PC. Tested on one PC only.
-- Guide: https://github.com/tadikwa/twinport/blob/main/docs/REMOTE.md
+- Guide: https://github.com/real-luke/twinport-continued/blob/main/docs/REMOTE.md
 
 Controllers
 - One controller per player, up to four. Player 1 plays with the first

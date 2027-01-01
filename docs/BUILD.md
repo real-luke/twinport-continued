@@ -22,6 +22,8 @@ TwinPort builds the VODKA Continued 1.1.5 core with the TwinPort changes (build 
 | Zycore | [`0b2432ce`](https://github.com/zyantific/zycore-c/tree/0b2432ced0884fd152b471d97ecf0258ff4d859f) |
 | Zydis | [`a2278f1d`](https://github.com/zyantific/zydis/tree/a2278f1d254e492f6a6b39f6cb5d1f5d515659dc) |
 
+For the ScriptHook VI build dependencies, CI downloads the pinned TwinPort 1.0.0 source archive (SHA-256 `dd76a5142b2f3e1eedfaaaf9c3614e712f1d83872bfb00962dc0e37c958c1252`) and extracts its `deps/` tree. It rebuilds the core with the current `plugin/coop_camera_core.cmake`.
+
 The patched source archive holds VODKA Continued 1.1.5 at source commit `c978c8851fe659db5a63454476f54d959ac47920`, with the TwinPort co-op patch applied.
 
 ## Tools
@@ -102,4 +104,4 @@ The separate Remote client ZIP comes from the same staged folder:
 python -I package\client-zip.py dist\stage\TwinPort TwinPort-Remote-Client-X.Y.Z-win64.zip
 ```
 
-The `Build co-op update` workflow also builds the Remote client from its pinned Python dependencies and attaches a separate `TwinPort-Remote-Client-1.1.0-win64.zip` to the prerelease. It is not included inside `TwinPort-update.zip`.
+The `Build TwinPort release` workflow builds the launcher, ScriptHook VI core, and Remote client, then stages and checks the complete `TwinPort-1.1.0-win64.zip`. The prerelease also includes `TwinPort-update.zip` for existing installs and a separate `TwinPort-Remote-Client-1.1.0-win64.zip` for the friend joining remotely. The full ZIP contains the TwinPort folder and required runtime assets, but no GTA VI or VODKA game files.

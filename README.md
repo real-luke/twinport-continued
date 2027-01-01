@@ -7,9 +7,9 @@
 <p align="center"><b>Only one PC runs the game.</b> Free, open-source co-op mod for GTA VI on <a href="https://git.gtahub.st/ClemEsBot1/vodka-continued">VODKA Continued</a> 1.1.5.</p>
 
 <p align="center">
-  <a href="https://github.com/tadikwa/twinport/releases/download/v1.1.0/TwinPort-1.1.0-win64.zip"><img src="assets/download.svg" alt="Download TwinPort 1.1.0 (Windows x64, 65.7 MB)" width="400"></a>
-  <a href="https://github.com/tadikwa/twinport/releases/download/v1.1.0/TwinPort-Remote-Client-0.9.2-win64.zip"><img src="assets/download-remote.svg" alt="Download the Remote client for the friend who joins (Windows x64, 52.5 MB, no game needed)" width="400"></a><br>
-  <sub><a href="https://github.com/tadikwa/twinport/releases/tag/v1.1.0">1.1.0: notes and SHA-256</a> · <a href="https://github.com/tadikwa/twinport/releases">All releases</a> · <a href="CHANGELOG.md">Changelog</a></sub>
+  <a href="https://github.com/real-luke/twinport-continued/releases"><img src="assets/download.svg" alt="Download the full TwinPort package for Windows x64" width="400"></a>
+  <a href="https://github.com/real-luke/twinport-continued/releases"><img src="assets/download-remote.svg" alt="Download the standalone Remote client for Windows x64; no game needed" width="400"></a><br>
+  <sub><a href="https://github.com/real-luke/twinport-continued/releases">TwinPort and Remote client releases</a> · <a href="CHANGELOG.md">Changelog</a></sub>
 </p>
 
 <p align="center"><a href="#remote-play">Remote Play</a> · <a href="#modes">Modes</a> · <a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#how-to-play">How to play</a> · <a href="#known-limitations">Known limitations</a> · <a href="#roadmap">Roadmap</a> · <a href="#credits-and-licences">Credits</a></p>
@@ -39,7 +39,7 @@ Everything, fixes included: [changelog](CHANGELOG.md).
 
 ## Remote Play
 
-**One game, two PCs.** You run GTA VI. Your friend joins as player 2 from their own PC, with **their own full-screen view, the game's sound and their own controller**, vibration included. They need no GTA VI, no VODKA and no TwinPort: only the small [Remote client](https://github.com/tadikwa/twinport/releases/download/v1.1.0/TwinPort-Remote-Client-0.9.2-win64.zip), with nothing to install.
+**One game, two PCs.** You run GTA VI. Your friend joins as player 2 from their own PC, with **their own full-screen view, the game's sound and their own controller**, vibration included. They need no GTA VI, no VODKA and no TwinPort: only the standalone Remote client from the [release page](https://github.com/real-luke/twinport-continued/releases), with nothing to install.
 
 | On your PC: choose Remote, copy the invitation | On your friend's PC: the game appears by itself |
 |--|--|
@@ -88,7 +88,7 @@ Everything, fixes included: [changelog](CHANGELOG.md).
 
 You need GTA VI running on **VODKA Continued 1.1.5**, Windows 10 or 11 (64-bit) and one controller per player.
 
-1. Download [TwinPort](https://github.com/tadikwa/twinport/releases/download/v1.1.0/TwinPort-1.1.0-win64.zip) and extract its `TwinPort` folder next to `vodka-continued.exe`.
+1. Download `TwinPort-1.1.0-win64.zip` from the [releases page](https://github.com/real-luke/twinport-continued/releases) and extract its `TwinPort` folder next to `vodka-continued.exe`.
 2. Open `TwinPort\TwinPort.exe` and choose a mode. Remote is in **Options**.
 3. Click **Play**, then **Play** in VODKA. With **Options > Play starts the game directly**, the game starts without the VODKA window.
 

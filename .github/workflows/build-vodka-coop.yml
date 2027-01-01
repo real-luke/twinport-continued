@@ -1,4 +1,4 @@
-name: Build co-op update
+name: Build TwinPort release
 
 on:
   push:
@@ -6,10 +6,22 @@ on:
       - 'vodka-src/**'
       - 'plugin/**'
       - 'package/update/**'
+      - 'package/stage.ps1'
+      - 'package/common.ps1'
+      - 'package/README.txt'
+      - 'package/runtimes.json'
+      - 'package/game-build.json'
+      - 'package/gamecontrollerdb.txt'
       - 'package/client-zip.py'
       - 'package/remote-client/**'
       - 'labs/remote/**'
-      - 'licenses/remote/**'
+      - 'launcher/**'
+      - 'tools/build-launcher.ps1'
+      - 'tools/check-package.py'
+      - 'lang/**'
+      - 'licenses/**'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'docs/BUILD.md'
       - '.github/workflows/build-vodka-coop.yml'
   workflow_dispatch:
 
@@ -116,21 +128,80 @@ jobs:
   package:
     needs: [runner, plugin, remote-client]
     runs-on: windows-2025
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout: package/update
       - uses: actions/download-artifact@v4
         with:
-          path: update
-          merge-multiple: true
+          name: vodka-coop
+          path: artifacts/runner
+      - uses: actions/download-artifact@v4
+        with:
+          name: story_probe
+          path: artifacts/plugin
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-client-zip
+          path: artifacts/remote
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.3'
 
-      - name: Try the installer, then zip
+      - name: Build full TwinPort package and incremental update
         shell: powershell
         run: |
-          $clientZip = 'TwinPort-Remote-Client-1.1.0-win64.zip'
-          Move-Item "update/$clientZip" $clientZip
-          Copy-Item package/update/* update
+          $ErrorActionPreference = 'Stop'
+          $sourceZip = Join-Path $env:RUNNER_TEMP 'TwinPort-1.0.0-source.zip'
+          Invoke-WebRequest `
+            -Uri 'https://github.com/tadikwa/twinport/releases/download/v1.0.0/TwinPort-1.0.0-source.zip' `
+            -OutFile $sourceZip
+          if ((Get-FileHash $sourceZip -Algorithm SHA256).Hash -ne 'DD76A5142B2F3E1EEDFAA9FC3614E712F1D83872BFB00962DC0E37C958C1252') {
+            throw 'Pinned ScriptHook VI build source archive checksum mismatch.'
+          }
+          $sourceRoot = Join-Path $env:RUNNER_TEMP 'TwinPort-1.0.0-source'
+          Expand-Archive -Path $sourceZip -DestinationPath $env:RUNNER_TEMP
+          $deps = Join-Path $sourceRoot 'deps'
+          New-Item -ItemType Directory -Force external\shvi-deps | Out-Null
+          foreach ($dependency in 'imgui', 'minhook', 'zycore', 'zydis') {
+            Copy-Item (Join-Path $deps $dependency) "external\shvi-deps\$dependency-src" -Recurse
+          }
+          cmake -S plugin -B out/core -A x64 `
+            "-DSHVI_SOURCE_DIR=$deps\scripthook-vi" `
+            -DLARP_BUILD_SHVI_CAMERA_CORE=ON `
+            -DFETCHCONTENT_FULLY_DISCONNECTED=ON `
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/core --config Release --target shvi_core
+          if ($LASTEXITCODE) { exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-launcher.ps1
+          if ($LASTEXITCODE) { exit 1 }
+
+          $vodkaZip = Join-Path $env:RUNNER_TEMP 'vodka-continued-win64.zip'
+          Invoke-WebRequest `
+            -Uri 'https://git.gtahub.st/ClemEsBot1/vodka-continued/releases/download/vodka-continued-1.1.5/vodka-continued-win64.zip' `
+            -OutFile $vodkaZip
+          New-Item -ItemType Directory -Force dist\stage | Out-Null
+          $remoteClient = Join-Path $env:RUNNER_TEMP 'remote-client'
+          Expand-Archive -Path artifacts\remote\TwinPort-Remote-Client-1.1.0-win64.zip -DestinationPath $remoteClient
+          powershell -NoProfile -ExecutionPolicy Bypass -File package\stage.ps1 `
+            -Destination dist\stage\TwinPort `
+            -UpstreamZip $vodkaZip `
+            -HostExe artifacts\runner\vodka-coop.exe `
+            -CoreDll out\core\Release\shvi_core.dll `
+            -PluginAsi artifacts\plugin\story_probe.asi `
+            -NativeTable "$deps\scripthook-vi\nativedb\db\1794606036\native_table_full.json" `
+            -LauncherExe build\launcher\TwinPort.exe `
+            -RemoteExe "$remoteClient\TwinPortRemoteClient\TwinPortClient.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive -Path dist\stage\TwinPort -DestinationPath TwinPort-1.1.0-win64.zip -CompressionLevel Optimal
+          if ($LASTEXITCODE) { exit 1 }
+          python -I tools\check-package.py TwinPort-1.1.0-win64.zip
+          if ($LASTEXITCODE) { exit 1 }
+
+          New-Item -ItemType Directory -Force update | Out-Null
+          Copy-Item package\update\* update
+          Copy-Item artifacts\runner\vodka-coop.exe update
+          Copy-Item artifacts\plugin\story_probe.asi update
           $try = Join-Path $env:RUNNER_TEMP 'Twin Port'
           $payload = Join-Path $try 'payload/1.1.5'
           New-Item -ItemType Directory -Force "$payload/shvi/plugins" | Out-Null
@@ -150,11 +221,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: v1.1.0-build.${{ github.run_number }}
-          name: "TwinPort co-op update, build #${{ github.run_number }}"
+          name: "TwinPort 1.1.0, build #${{ github.run_number }}"
           body: |
-            For TwinPort on VODKA Continued 1.1.5. Close the game and TwinPort, extract `TwinPort-update.zip`, run `Install.cmd`.
+            `TwinPort-1.1.0-win64.zip` is the complete TwinPort folder for a first install; extract it next to VODKA Continued 1.1.5. It does not include GTA VI or VODKA's files.
+            For an existing TwinPort installation, close the game and TwinPort, extract `TwinPort-update.zip`, and run `Install.cmd`.
             The standalone `TwinPort-Remote-Client-1.1.0-win64.zip` is for the friend joining remotely.
           files: |
+            TwinPort-1.1.0-win64.zip
             TwinPort-update.zip
             TwinPort-Remote-Client-1.1.0-win64.zip
           prerelease: true

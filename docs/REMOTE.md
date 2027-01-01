@@ -30,7 +30,7 @@ Everything the client needs (Python, the video decoder, encryption) is inside th
 
 The client's window is in English, or in French when Windows is in French.
 
-1. Download and extract the [Remote client ZIP](https://github.com/tadikwa/twinport/releases/download/v1.1.0/TwinPort-Remote-Client-0.9.2-win64.zip), then open `TwinPortClient.exe`. It is not code-signed: if SmartScreen warns, click **More info**, then **Run anyway**.
+1. Download the standalone Remote client ZIP from the [TwinPort releases page](https://github.com/real-luke/twinport-continued/releases), extract it, then open `TwinPortClient.exe`. It is not code-signed: if SmartScreen warns, click **More info**, then **Run anyway**.
 2. Plug in your controller. The host's game appears by itself: **Game found**.
 
    <img src="../assets/screenshots/remote-client-home.png" alt="Remote client, home page: a game was found on the network" width="560">
