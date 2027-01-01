@@ -4,6 +4,8 @@ param(
     # The official vodka-win64.zip, or an unmodified folder extracted from it.
     [string]$UpstreamZip,
     [string]$UpstreamDir,
+    # Pinned hashes for the official archive when the upstream host is unavailable in CI.
+    [string]$UpstreamHashes,
     [Parameter(Mandatory = $true)][string]$HostExe,
     [Parameter(Mandatory = $true)][string]$CoreDll,
     [Parameter(Mandatory = $true)][string]$PluginAsi,
@@ -18,9 +20,14 @@ param(
 $VodkaVersion = '1.1.5'
 # The official vodka-continued-win64.zip, and its vodka-continued.exe to accept an extracted folder instead.
 $UpstreamSha256 = '4326AFFAEB2796C209F64518490B2C024860BDA5DBB43DEF6421DCDAC7E570BE'
+$UpstreamHashesSha256 = '2E10ED179E441F4AE13797871ADE46C3D2B33C6C93F99715AB6DB61D6D7D8FB3'
 $releases = @{ '70414A14A0CA3FE88D0A6420F4A66ACBEF43332F0F5714FA4583EB1FF790C9ED' = $VodkaVersion }
-if (!$UpstreamZip -eq !$UpstreamDir) { throw 'Pass -UpstreamZip or -UpstreamDir.' }
+$upstreamInputs = @($UpstreamZip, $UpstreamDir, $UpstreamHashes)
+if (@($upstreamInputs | Where-Object { $_ }).Count -ne 1) {
+    throw 'Pass exactly one of -UpstreamZip, -UpstreamDir, or -UpstreamHashes.'
+}
 if ($UpstreamZip) { Assert-Digest $UpstreamZip $UpstreamSha256 }
+if ($UpstreamHashes) { Assert-Digest $UpstreamHashes $UpstreamHashesSha256 }
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 $versionsPath = Join-Path $root 'versions.json'
 if (Test-Path -LiteralPath $root) { throw "Destination already exists: $root" }
@@ -71,6 +78,23 @@ if ($UpstreamDir) {
         $name = 'shader-replace/' + $file.FullName.Substring($upstream.Length + 16).Replace('\', '/')
         $hashes[$name] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
     }
+} elseif ($UpstreamHashes) {
+    $metadata = Get-Content -LiteralPath $UpstreamHashes -Raw | ConvertFrom-Json
+    if (([string]$metadata.archive_sha256).ToUpperInvariant() -ne $UpstreamSha256) {
+        throw 'Shader hash metadata is for a different VODKA archive.'
+    }
+    $vodkaHash = ([string]$metadata.vodka_exe_sha256).ToUpperInvariant()
+    if ($releases[$vodkaHash] -ne $VodkaVersion) { throw 'Shader hash metadata does not identify official VODKA 1.1.5.' }
+    $shaderCount = 0
+    foreach ($entry in $metadata.shader_replacements.PSObject.Properties) {
+        if ($entry.Name -notmatch '^shader-replace/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$' -or
+            ([string]$entry.Value) -notmatch '^[A-Fa-f0-9]{64}$') {
+            throw "Invalid shader fingerprint metadata entry: $($entry.Name)"
+        }
+        $hashes[$entry.Name] = ([string]$entry.Value).ToUpperInvariant()
+        $shaderCount++
+    }
+    if (!$shaderCount) { throw 'Shader hash metadata contains no shader replacements.' }
 } else {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $UpstreamZip).ProviderPath)

@@ -83,7 +83,7 @@ Checked for 0.6.0 by rebuilding everything from `TwinPort-0.6.0-source.zip` with
 
 ## Assembling the download
 
-`package/stage.ps1` builds the `TwinPort` folder for VODKA Continued 1.1.5. It takes the binaries above and the official `vodka-continued-win64.zip` (or extracted folder), whose fingerprints it checks. It copies the native table (`-NativeTable`, checked against its SHA-256) into the payload, and records the SHA-256 of VODKA Continued's shader replacements without copying them: TwinPort copies those from the player's VODKA folder at first launch.
+`package/stage.ps1` builds the `TwinPort` folder for VODKA Continued 1.1.5. It takes the binaries above and either the official `vodka-continued-win64.zip` (or extracted folder), whose fingerprints it checks, or the pinned shader-hash metadata used by CI. The metadata was generated from the official archive (SHA-256 `4326AFFAEB2796C209F64518490B2C024860BDA5DBB43DEF6421DCDAC7E570BE`); its own SHA-256 is checked by the staging script. It copies the native table (`-NativeTable`, checked against its SHA-256) into the payload, and records the SHA-256 of VODKA Continued's shader replacements without copying them: TwinPort copies those from the player's VODKA folder at first launch.
 
 ```powershell
 package\stage.ps1 -Destination dist\stage\TwinPort -UpstreamZip <official VODKA Continued 1.1.5 vodka-continued-win64.zip> `
@@ -91,6 +91,8 @@ package\stage.ps1 -Destination dist\stage\TwinPort -UpstreamZip <official VODKA 
   -PluginAsi out\plugin\story_probe.asi -NativeTable <native_table_full.json from ScriptHook VI 78032d49> `
   -LauncherExe build\launcher\TwinPort.exe -RemoteExe out\remote\TwinPortClient.exe
 ```
+
+CI stages with `-UpstreamHashes package\vodka-continued-1.1.5-hashes.json` so the VODKA download host is not needed during release assembly.
 
 Never swap a file in a staged folder by hand: stage again. Before publishing, check the ZIP itself; it fails when a shipped payload file does not match `hashes.json` (the 0.5.0 download did not start for that reason):
 

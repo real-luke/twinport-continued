@@ -6,8 +6,20 @@ $repo = Split-Path -Parent $PSScriptRoot
 # In a Developer PowerShell the compiler is already set up: calling vcvars64 again fails there.
 $setup = ''
 if (!$env:VCINSTALLDIR) {
-    $vcvars = Get-ChildItem 'C:\Program Files (x86)\Microsoft Visual Studio\*\BuildTools\VC\Auxiliary\Build\vcvars64.bat' |
-        Select-Object -Last 1
+    $vswhere = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($LASTEXITCODE -eq 0 -and $install) {
+            $candidate = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+            if (Test-Path $candidate) { $vcvars = Get-Item $candidate }
+        }
+    }
+    if (!$vcvars) {
+        $vcvars = Get-ChildItem @(
+            'C:\Program Files\Microsoft Visual Studio\*\*\VC\Auxiliary\Build\vcvars64.bat',
+            'C:\Program Files (x86)\Microsoft Visual Studio\*\*\VC\Auxiliary\Build\vcvars64.bat'
+        ) -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
     if (!$vcvars) { throw 'vcvars64.bat not found' }
     $setup = "call `"$($vcvars.FullName)`" >nul && "
 }

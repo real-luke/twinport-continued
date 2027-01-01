@@ -12,6 +12,7 @@ on:
       - 'package/runtimes.json'
       - 'package/game-build.json'
       - 'package/gamecontrollerdb.txt'
+      - 'package/vodka-continued-1.1.5-hashes.json'
       - 'package/client-zip.py'
       - 'package/remote-client/**'
       - 'labs/remote/**'
@@ -180,18 +181,14 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-launcher.ps1
           if ($LASTEXITCODE) { exit 1 }
 
-          $vodkaZip = Join-Path $env:RUNNER_TEMP 'vodka-continued-win64.zip'
-          Invoke-WebRequest `
-            -Uri 'https://git.gtahub.st/ClemEsBot1/vodka-continued/releases/download/vodka-continued-1.1.5/vodka-continued-win64.zip' `
-            -OutFile $vodkaZip
           New-Item -ItemType Directory -Force dist\stage | Out-Null
           $remoteClient = Join-Path $env:RUNNER_TEMP 'remote-client'
           Expand-Archive -Path artifacts\remote\TwinPort-Remote-Client-1.1.0-win64.zip -DestinationPath $remoteClient
           powershell -NoProfile -ExecutionPolicy Bypass -File package\stage.ps1 `
             -Destination dist\stage\TwinPort `
-            -UpstreamZip $vodkaZip `
+            -UpstreamHashes package\vodka-continued-1.1.5-hashes.json `
             -HostExe artifacts\runner\vodka-coop.exe `
-            -CoreDll out\core\Release\shvi_core.dll `
+            -CoreDll out\core\shvi\Release\shvi_core.dll `
             -PluginAsi artifacts\plugin\story_probe.asi `
             -NativeTable "$deps\scripthook-vi\nativedb\db\1794606036\native_table_full.json" `
             -LauncherExe build\launcher\TwinPort.exe `
