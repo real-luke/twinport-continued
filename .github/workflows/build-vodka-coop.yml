@@ -165,6 +165,10 @@ jobs:
           foreach ($dependency in 'imgui', 'minhook', 'zycore', 'zydis') {
             Copy-Item (Join-Path $deps $dependency) "external\shvi-deps\$dependency-src" -Recurse
           }
+          $profileDir = Join-Path $deps 'scripthook-vi\src\games\gta6'
+          foreach ($file in 'coop_camera_bridge.inl', 'coop_camera_view.h', 'coop_spawn_bridge.inl') {
+            Copy-Item "plugin\$file" (Join-Path $profileDir $file) -Force
+          }
           cmake -S plugin -B out/core -A x64 `
             "-DSHVI_SOURCE_DIR=$deps\scripthook-vi" `
             -DLARP_BUILD_SHVI_CAMERA_CORE=ON `
