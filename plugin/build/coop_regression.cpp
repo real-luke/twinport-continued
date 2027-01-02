@@ -1,4 +1,5 @@
 #include "../story_probe.cpp"
+#include "../coop_callhook_compat.h"
 
 bool test_input_page();
 bool test_remote_page();
@@ -14,6 +15,36 @@ int passengers = 3;
 int unavailableSeat = -2;
 
 std::vector<Ref> skinCandidates;
+
+std::vector<std::uint8_t> make_runner_callhook_thunk(std::uintptr_t callback, std::uintptr_t target) {
+    std::vector<std::uint8_t> code;
+    const auto append = [&](std::initializer_list<std::uint8_t> bytes) {
+        code.insert(code.end(), bytes.begin(), bytes.end());
+    };
+    const auto append_address = [&](std::uintptr_t address) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&address);
+        code.insert(code.end(), bytes, bytes + sizeof(address));
+    };
+
+    append({0x9C, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
+            0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00});
+    for (std::uint8_t reg = 0; reg < 6; ++reg) {
+        append({0xF3, 0x0F, 0x7F, static_cast<std::uint8_t>(0x44 | (reg << 3)),
+                0x24, static_cast<std::uint8_t>(0x20 + 0x10 * reg)});
+    }
+    append({0x48, 0x8D, 0x8C, 0x24, 0x88, 0x00, 0x00, 0x00, 0x48, 0xB8});
+    append_address(callback);
+    append({0xFF, 0xD0});
+    for (std::uint8_t reg = 0; reg < 6; ++reg) {
+        append({0xF3, 0x0F, 0x6F, static_cast<std::uint8_t>(0x44 | (reg << 3)),
+                0x24, static_cast<std::uint8_t>(0x20 + 0x10 * reg)});
+    }
+    append({0x48, 0x81, 0xC4, 0x88, 0x00, 0x00, 0x00,
+            0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58, 0x9D,
+            0xFF, 0x25, 0x00, 0x00, 0x00, 0x00});
+    append_address(target);
+    return code;
+}
 
 int list_mock_peds(std::uint32_t kind, Ref* out, int max) {
     if (kind != SHVI_ENTITY_PED) std::abort();
@@ -387,6 +418,24 @@ int main() {
     }
     expect(test_input_page(), "The plugin must use a supported, coherent host input page and update its route.");
     expect(test_remote_page(), "A remote pad must stay plugged in while the host writes, and leave once silent.");
+    {
+        constexpr std::uintptr_t callback = 0x140012340;
+        constexpr std::uintptr_t target = 0x7FF612345678;
+        auto thunk = make_runner_callhook_thunk(callback, target);
+        std::uintptr_t foundCallback = 0;
+        expect(thunk.size() == coop_callhook_compat::kRunnerThunkSize &&
+               coop_callhook_compat::is_runner_before_thunk(
+                   thunk.data(), thunk.size(), target, &foundCallback) &&
+               foundCallback == callback,
+               "The camera bridge must recognize the runner's register-preserving callhook thunk.");
+        expect(!coop_callhook_compat::is_runner_before_thunk(
+                   thunk.data(), thunk.size(), target + 1, &foundCallback),
+               "The camera bridge must reject a runner-shaped thunk targeting another function.");
+        thunk[0] = 0x90;
+        expect(!coop_callhook_compat::is_runner_before_thunk(
+                   thunk.data(), thunk.size(), target, &foundCallback),
+               "The camera bridge must reject modified callhook thunk code.");
+    }
     expect(is_remote_controller(InputDevice::Pad3, 3) &&
            !is_remote_controller(InputDevice::Pad3, -1) &&
            !is_remote_controller(InputDevice::Keyboard, 3),

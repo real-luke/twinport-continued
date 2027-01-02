@@ -1,5 +1,6 @@
 // Included by the ScriptHook VI GTA VI profile for build 1794606036.
 #include <tlhelp32.h>
+#include "coop_callhook_compat.h"
 namespace coop_camera {
 constexpr std::uintptr_t kApplyViewRva = 0x874E80;
 constexpr std::uintptr_t kPublishCallRva = 0x4A24896;
@@ -1773,6 +1774,63 @@ void BindLodTrace(std::uintptr_t base, std::size_t size) {
     if (lodTraceEnabled) SHVI_LOG("coop lod: trace enabled for ECS %08X, limit %u queries", id, kLodTraceLimit);
 }
 
+bool IsExecutableProtection(DWORD protection) {
+    if (protection & (PAGE_GUARD | PAGE_NOACCESS)) return false;
+    switch (protection & 0xFF) {
+    case PAGE_EXECUTE:
+    case PAGE_EXECUTE_READ:
+    case PAGE_EXECUTE_READWRITE:
+    case PAGE_EXECUTE_WRITECOPY:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// VODKA's first-person FOV hook redirects this exact call through a private
+// register-preserving thunk, then jumps to the publisher. Accept only that
+// emitted thunk shape and a callback in the runner executable.
+bool IsRunnerCameraCallRedirect(std::uintptr_t base, std::size_t size) {
+    if (kPublishSceneCameraCallRva > size || 5 > size - kPublishSceneCameraCallRva) return false;
+    const auto* call = reinterpret_cast<const std::uint8_t*>(base + kPublishSceneCameraCallRva);
+    if (call[0] != 0xE8) return false;
+
+    std::int32_t displacement = 0;
+    std::memcpy(&displacement, call + 1, sizeof(displacement));
+    const auto callEnd = base + kPublishSceneCameraCallRva + 5;
+    const auto thunkAddress = static_cast<std::int64_t>(callEnd) + displacement;
+    if (thunkAddress <= 0) return false;
+    const auto thunk = static_cast<std::uintptr_t>(thunkAddress);
+
+    MEMORY_BASIC_INFORMATION thunkRegion{};
+    if (VirtualQuery(reinterpret_cast<const void*>(thunk), &thunkRegion, sizeof(thunkRegion)) != sizeof(thunkRegion) ||
+        thunkRegion.State != MEM_COMMIT || thunkRegion.Type != MEM_PRIVATE ||
+        !IsExecutableProtection(thunkRegion.Protect)) return false;
+    const auto regionStart = reinterpret_cast<std::uintptr_t>(thunkRegion.BaseAddress);
+    if (thunk < regionStart || thunkRegion.RegionSize < coop_callhook_compat::kRunnerThunkSize ||
+        thunk - regionStart > thunkRegion.RegionSize - coop_callhook_compat::kRunnerThunkSize) return false;
+
+    std::uintptr_t callback = 0;
+    const auto* code = reinterpret_cast<const std::uint8_t*>(thunk);
+    if (!coop_callhook_compat::is_runner_before_thunk(
+            code, coop_callhook_compat::kRunnerThunkSize, base + kPublishSceneCameraRva, &callback)) return false;
+
+    HMODULE callbackModule = nullptr;
+    const auto mainModule = GetModuleHandleW(nullptr);
+    if (!mainModule ||
+        !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(callback), &callbackModule) ||
+        callbackModule != mainModule) return false;
+    MEMORY_BASIC_INFORMATION callbackRegion{};
+    if (VirtualQuery(reinterpret_cast<const void*>(callback), &callbackRegion, sizeof(callbackRegion)) !=
+            sizeof(callbackRegion) ||
+        callbackRegion.State != MEM_COMMIT || callbackRegion.Type != MEM_IMAGE ||
+        !IsExecutableProtection(callbackRegion.Protect)) return false;
+
+    SHVI_LOG("coop camera: accepted the runner's verified camera-publisher callhook");
+    return true;
+}
+
 void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
     constexpr std::uint8_t framePrefix[]{0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53,
                                          0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00};
@@ -1789,7 +1847,8 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
     constexpr std::uint8_t sceneCameraCopy[]{0xE8, 0x81, 0xD8, 0x45, 0x04};
     constexpr std::uint8_t updateControlPrefix[]{0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xCE};
     constexpr std::uint8_t updateControlSceneLoad[]{0xC5, 0xFA, 0x10, 0x05, 0x44, 0xF2, 0xEC, 0x09};
-    const auto matches = [base, size](const char* name, std::uintptr_t rva, const auto& expected) {
+    const auto matches = [base, size](const char* name, std::uintptr_t rva, const auto& expected,
+                                      bool logMismatch = true) {
         if (rva > size || sizeof(expected) > size - rva) {
             SHVI_LOG("coop camera: %s signature RVA %llX is outside the game image",
                      name, static_cast<unsigned long long>(rva));
@@ -1797,6 +1856,7 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
         }
         const auto* actual = reinterpret_cast<const std::uint8_t*>(base + rva);
         if (std::memcmp(actual, expected, sizeof(expected)) == 0) return true;
+        if (!logMismatch) return false;
         constexpr char hex[] = "0123456789ABCDEF";
         char expectedHex[128]{}, actualHex[128]{};
         for (std::size_t i = 0; i < sizeof(expected); ++i) {
@@ -1830,7 +1890,15 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
     signaturesMatch &= matches("publish scene call", kPublishCallRva, publishCall);
     signaturesMatch &= matches("scene lens scale", kSceneLensScaleRva, lensPrefix);
     signaturesMatch &= matches("publish scene camera", kPublishSceneCameraRva, sceneCameraPrefix);
-    signaturesMatch &= matches("publish scene camera call", kPublishSceneCameraCallRva, sceneCameraCall);
+    bool sceneCameraCallMatches = matches("publish scene camera call", kPublishSceneCameraCallRva,
+                                          sceneCameraCall, false);
+    if (!sceneCameraCallMatches) {
+        sceneCameraCallMatches = IsRunnerCameraCallRedirect(base, size);
+        if (!sceneCameraCallMatches) {
+            matches("publish scene camera call", kPublishSceneCameraCallRva, sceneCameraCall);
+        }
+    }
+    signaturesMatch &= sceneCameraCallMatches;
     signaturesMatch &= matches("copy scene camera call", kCopySceneCameraCallRva, sceneCameraCopy);
     signaturesMatch &= matches("player control camera", kUpdatePlayerControlCamRva, updateControlPrefix);
     signaturesMatch &= matches("player control camera scene load", kUpdatePlayerControlCamSceneLoadRva,
