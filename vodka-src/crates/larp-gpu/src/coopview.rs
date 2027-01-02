@@ -39,8 +39,8 @@ const NONE: u8 = u8::MAX;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The view of the frame the update thread is building, for the next flip.
 static PENDING: AtomicU8 = AtomicU8::new(NONE);
-/// Views of flipped frames, paired FIFO with new frames posted by the render thread.
-static BUILT: Mutex<frame_tags::FrameTags> = Mutex::new(frame_tags::FrameTags::new());
+/// The latest flipped frame's view; a replacement or repeat token drops it, like Reflex.
+static BUILT: Mutex<frame_tags::FrameTag> = Mutex::new(frame_tags::FrameTag::new());
 
 /// As [`crate::reflex`]: one present is in flight, so more posted frames
 /// than this are of items that never came to the origin event.
@@ -215,11 +215,7 @@ pub fn frame_built() {
     if view == NONE {
         return;
     }
-    if BUILT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .built(view, POSTED)
-    {
+    if BUILT.lock().unwrap_or_else(PoisonError::into_inner).built(view) {
         NOT_BEGUN.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -230,16 +226,16 @@ pub fn frame_posted(token: u64) {
     if !ACTIVE.load(Ordering::Relaxed) {
         return;
     }
-    let tag = BUILT
+    let (view, tagged) = BUILT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .posted(token == 0, MAIN);
-    let Some((view, tagged)) = tag else {
+        .posted(token, MAIN);
+    if token != 0 {
         // A record shown again has no newly built frame to consume.
         RENDERING.store(MAIN, Ordering::Relaxed);
         SHOWN_AGAIN.fetch_add(1, Ordering::Relaxed);
         return;
-    };
+    }
     RENDERING.store(view, Ordering::Relaxed);
     let mut submitting = submitting();
     submitting.posted.push_back((view, tagged));
@@ -1608,10 +1604,15 @@ mod tests {
         // A record shown again has no submission, so no view is consumed.
         frame_posted(7);
         assert_eq!(present_view(), MAIN);
-        // A repeated record does not consume the next built frame's view.
+        // A repeated record consumes and discards its pending view, like Reflex.
         tick_view(SECOND);
         frame_built();
         frame_posted(7);
+        frame_posted(0);
+        submit_begin();
+        assert_eq!(present_view(), MAIN);
+        tick_view(SECOND);
+        frame_built();
         frame_posted(0);
         submit_begin();
         assert_eq!(present_view(), SECOND);

@@ -1,33 +1,20 @@
-use std::collections::VecDeque;
+pub(crate) struct FrameTag(Option<u8>);
 
-pub(crate) struct FrameTags {
-    built: VecDeque<(u8, bool)>,
-}
-
-impl FrameTags {
+impl FrameTag {
     pub(crate) const fn new() -> Self {
-        Self {
-            built: VecDeque::new(),
-        }
+        Self(None)
     }
 
-    pub(crate) fn built(&mut self, view: u8, limit: usize) -> bool {
-        self.built.push_back((view, true));
-        if self.built.len() <= limit {
-            return false;
-        }
-        self.built.pop_front();
-        for entry in &mut self.built {
-            entry.1 = false;
-        }
-        true
+    pub(crate) fn built(&mut self, view: u8) -> bool {
+        self.0.replace(view).is_some()
     }
 
-    pub(crate) fn posted(&mut self, is_new_frame: bool, main: u8) -> Option<(u8, bool)> {
-        if !is_new_frame {
-            return None;
+    pub(crate) fn posted(&mut self, token: u64, main: u8) -> (u8, bool) {
+        let built = self.0.take();
+        if token != 0 {
+            return (main, false);
         }
-        Some(self.built.pop_front().unwrap_or((main, false)))
+        built.map_or((main, false), |view| (view, true))
     }
 }
 
@@ -36,33 +23,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_frame_does_not_consume_a_new_view_tag() {
-        let mut tags = FrameTags::new();
-        assert!(!tags.built(1, 4));
-        assert_eq!(tags.posted(false, 0), None);
-        assert_eq!(tags.posted(true, 0), Some((1, true)));
+    fn repeated_token_discards_its_built_view_tag() {
+        let mut tag = FrameTag::new();
+        assert!(!tag.built(1));
+        assert_eq!(tag.posted(7, 0), (0, false));
+        assert_eq!(tag.posted(0, 0), (0, false));
     }
 
     #[test]
-    fn newly_built_views_are_paired_fifo() {
-        let mut tags = FrameTags::new();
-        assert!(!tags.built(1, 4));
-        assert!(!tags.built(0, 4));
-        assert_eq!(tags.posted(true, 0), Some((1, true)));
-        assert_eq!(tags.posted(true, 0), Some((0, true)));
+    fn new_frame_consumes_the_latest_built_view() {
+        let mut tag = FrameTag::new();
+        assert!(!tag.built(0));
+        assert!(tag.built(1));
+        assert_eq!(tag.posted(0, 0), (1, true));
+        assert_eq!(tag.posted(0, 0), (0, false));
     }
 
     #[test]
-    fn overflow_keeps_order_but_invalidates_uncertain_tags() {
-        let mut tags = FrameTags::new();
-        for view in [1, 0, 1] {
-            assert!(!tags.built(view, 3));
-        }
-        assert!(tags.built(0, 3));
-        assert!(tags.built(1, 3));
-        assert_eq!(tags.posted(true, 0), Some((1, false)));
-        assert_eq!(tags.posted(true, 0), Some((0, false)));
-        assert_eq!(tags.posted(true, 0), Some((1, false)));
-        assert_eq!(tags.posted(true, 0), Some((0, false)));
+    fn absent_built_frame_uses_main_view() {
+        let mut tag = FrameTag::new();
+        assert_eq!(tag.posted(0, 0), (0, false));
     }
 }
