@@ -387,6 +387,18 @@ int main() {
     }
     expect(test_input_page(), "The plugin must use a supported, coherent host input page and update its route.");
     expect(test_remote_page(), "A remote pad must stay plugged in while the host writes, and leave once silent.");
+    expect(is_remote_controller(InputDevice::Pad3, 3) &&
+           !is_remote_controller(InputDevice::Pad3, -1) &&
+           !is_remote_controller(InputDevice::Keyboard, 3),
+           "The Remote controller must be identifiable so it cannot be selected as player 1.");
+    {
+        const bool noLocalPads[4]{};
+        const bool onlySlotFourFree[4]{true, true, true, false};
+        expect(choose_remote_controller_slot(noLocalPads, InputDevice::None) == 3 &&
+               choose_remote_controller_slot(noLocalPads, InputDevice::Pad3) == 2 &&
+               choose_remote_controller_slot(onlySlotFourFree, InputDevice::Pad3) == -1,
+               "The Remote pad must avoid player 1's assigned controller and slot 1.");
+    }
     const auto pad = host_gamepad({0x0000800100ff1020, 0x7fff0000});
     expect(pad.wButtons == (kXInputLeftThumb | kXInputY) &&
         pad.bLeftTrigger == 255 && pad.sThumbLX == -32767 && pad.sThumbRY == 32767,

@@ -2125,6 +2125,18 @@ bool is_device_available(InputDevice dev, const bool padConnected[4], const WinM
     }
 }
 
+bool is_remote_controller(InputDevice device, int remoteSlot) {
+    return remoteSlot >= 0 && remoteSlot < static_cast<int>(kControllerSlots.size()) &&
+        kControllerSlots[remoteSlot] == device;
+}
+
+int choose_remote_controller_slot(const bool connected[4], InputDevice protagonist) {
+    for (int slot = 3; slot >= 1; --slot) {
+        if (!connected[slot] && kControllerSlots[slot] != protagonist) return slot;
+    }
+    return -1;
+}
+
 InputDevice pick_default_device(const std::vector<CloneSlot>& clones, const bool padConnected[4],
                                 const WinMmPadInfo winmm[kMaxWinMmPads], InputDevice primary,
                                 const std::array<ClonePreferences, kMaxClones>& preferences,
@@ -5882,12 +5894,13 @@ void run(void*) {
         if (secondView.hidePad >= 1 && secondView.hidePad <= 4) padConnected[secondView.hidePad - 1] = false;
         if (coop_input::RemoteGamepad remote{}; coop_input::ReadRemotePad(remote)) {
             if (remoteSlot < 0 || padConnected[remoteSlot]) {
-                remoteSlot = -1;
-                for (int s = 3; s >= 1 && remoteSlot < 0; --s) {
-                    if (!padConnected[s]) remoteSlot = s;
-                }
+                remoteSlot = choose_remote_controller_slot(padConnected, protagonistDevice);
                 char line[96];
-                std::snprintf(line, sizeof(line), "story_probe: TwinPort remote pad on controller %d", remoteSlot + 1);
+                if (remoteSlot >= 0) {
+                    std::snprintf(line, sizeof(line), "story_probe: TwinPort remote pad on controller %d", remoteSlot + 1);
+                } else {
+                    std::snprintf(line, sizeof(line), "story_probe: no free controller slot for TwinPort remote pad");
+                }
                 api->log(line);
             }
             if (remoteSlot >= 0) {
@@ -5913,13 +5926,16 @@ void run(void*) {
         const auto resolve_protagonist = [&] {
             if (hostRouting) {
                 if (protagonistDevice != InputDevice::None) return protagonistDevice;
-                for (const auto device : kControllerSlots) {
-                    if (!reserved_for_clone(device) && is_device_available(device, padConnected, winmmPads)) return device;
+                for (std::size_t slot = 0; slot < kControllerSlots.size(); ++slot) {
+                    const auto device = kControllerSlots[slot];
+                    if (static_cast<int>(slot) != remoteSlot && !reserved_for_clone(device) &&
+                        is_device_available(device, padConnected, winmmPads)) return device;
                 }
                 return reserved_for_clone(InputDevice::Keyboard) ? InputDevice::None : InputDevice::Keyboard;
             }
             for (const auto device : {InputDevice::Pad0, InputDevice::Joy0, InputDevice::Pad1,
                                       InputDevice::Pad2, InputDevice::Pad3}) {
+                if (is_remote_controller(device, remoteSlot)) continue;
                 if (is_device_available(device, padConnected, winmmPads)) return device;
             }
             return InputDevice::None;
