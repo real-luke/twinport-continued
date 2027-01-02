@@ -1789,19 +1789,40 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
     constexpr std::uint8_t sceneCameraCopy[]{0xE8, 0x81, 0xD8, 0x45, 0x04};
     constexpr std::uint8_t updateControlPrefix[]{0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xCE};
     constexpr std::uint8_t updateControlSceneLoad[]{0xC5, 0xFA, 0x10, 0x05, 0x44, 0xF2, 0xEC, 0x09};
-    const auto matches = [base](std::uintptr_t rva, const auto& bytes) {
-        return std::memcmp(reinterpret_cast<const void*>(base + rva), bytes, sizeof(bytes)) == 0;
+    const auto matches = [base, size](const char* name, std::uintptr_t rva, const auto& expected) {
+        if (rva > size || sizeof(expected) > size - rva) {
+            SHVI_LOG("coop camera: %s signature RVA %llX is outside the game image",
+                     name, static_cast<unsigned long long>(rva));
+            return false;
+        }
+        const auto* actual = reinterpret_cast<const std::uint8_t*>(base + rva);
+        if (std::memcmp(actual, expected, sizeof(expected)) == 0) return true;
+        char expectedHex[128]{}, actualHex[128]{};
+        for (std::size_t i = 0; i < sizeof(expected); ++i) {
+            std::snprintf(expectedHex + i * 3, sizeof(expectedHex) - i * 3, "%02X", expected[i]);
+            std::snprintf(actualHex + i * 3, sizeof(actualHex) - i * 3, "%02X", actual[i]);
+        }
+        SHVI_LOG("coop camera: %s signature mismatch at RVA %llX expected %s got %s",
+                 name, static_cast<unsigned long long>(rva), expectedHex, actualHex);
+        return false;
     };
-    if (size < kSceneHeadingRva + sizeof(float) ||
-        !matches(kBuildFrameRva, framePrefix) || !matches(kPrepareSceneRva, scenePrefix) ||
-        !matches(kBuildFrustumRva, frustumPrefix) || !matches(kApplyViewRva, applyPrefix) ||
-        !matches(kPrepareSceneCallRva, prepareCall) || !matches(kBuildFrustumCallRva, frustumCall) ||
-        !matches(kPublishCallRva, publishCall) || !matches(kSceneLensScaleRva, lensPrefix) ||
-        !matches(kPublishSceneCameraRva, sceneCameraPrefix) ||
-        !matches(kPublishSceneCameraCallRva, sceneCameraCall) ||
-        !matches(kCopySceneCameraCallRva, sceneCameraCopy) ||
-        !matches(kUpdatePlayerControlCamRva, updateControlPrefix) ||
-        !matches(kUpdatePlayerControlCamSceneLoadRva, updateControlSceneLoad)) {
+    bool signaturesMatch = size >= kSceneHeadingRva + sizeof(float);
+    if (!signaturesMatch) SHVI_LOG("coop camera: game image is too small for the supported camera profile");
+    signaturesMatch &= matches("gameplay frame", kBuildFrameRva, framePrefix);
+    signaturesMatch &= matches("prepare scene", kPrepareSceneRva, scenePrefix);
+    signaturesMatch &= matches("build frustum", kBuildFrustumRva, frustumPrefix);
+    signaturesMatch &= matches("apply view", kApplyViewRva, applyPrefix);
+    signaturesMatch &= matches("prepare scene call", kPrepareSceneCallRva, prepareCall);
+    signaturesMatch &= matches("build frustum call", kBuildFrustumCallRva, frustumCall);
+    signaturesMatch &= matches("publish scene call", kPublishCallRva, publishCall);
+    signaturesMatch &= matches("scene lens scale", kSceneLensScaleRva, lensPrefix);
+    signaturesMatch &= matches("publish scene camera", kPublishSceneCameraRva, sceneCameraPrefix);
+    signaturesMatch &= matches("publish scene camera call", kPublishSceneCameraCallRva, sceneCameraCall);
+    signaturesMatch &= matches("copy scene camera call", kCopySceneCameraCallRva, sceneCameraCopy);
+    signaturesMatch &= matches("player control camera", kUpdatePlayerControlCamRva, updateControlPrefix);
+    signaturesMatch &= matches("player control camera scene load", kUpdatePlayerControlCamSceneLoadRva,
+                               updateControlSceneLoad);
+    if (!signaturesMatch) {
         SHVI_LOG("coop camera: gameplay frame signature mismatch");
         return;
     }
@@ -1824,8 +1845,9 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
     constexpr std::uint8_t lastPoseLoad[]{0x4C, 0x8D, 0xBE, 0x30, 0x08, 0x00, 0x00};
     constexpr std::uint8_t lastValidTest[]{0xF6, 0x86, 0xA0, 0x08, 0x00, 0x00, 0x08};
     constexpr std::uint8_t lastLensStore[]{0xC5, 0xFB, 0x11, 0x86, 0x80, 0x08, 0x00, 0x00};
-    viewHistoryKnown = matches(kApplyViewRva + 0x45A, lastPoseLoad) && matches(kApplyViewRva + 0x4C6, lastValidTest) &&
-                       matches(kApplyViewRva + 0x5AE, lastLensStore);
+    viewHistoryKnown = matches("last camera pose", kApplyViewRva + 0x45A, lastPoseLoad) &&
+                       matches("last camera valid flag", kApplyViewRva + 0x4C6, lastValidTest) &&
+                       matches("last camera lens", kApplyViewRva + 0x5AE, lastLensStore);
     SHVI_LOG("coop camera: last camera kept per view %s",
              viewHistoryKnown ? "(motion vectors of each view)" : "unavailable, signature mismatch");
     const auto createHook = [base](std::uintptr_t rva, auto detour, auto& original) {
