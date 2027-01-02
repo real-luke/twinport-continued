@@ -1797,10 +1797,15 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
         }
         const auto* actual = reinterpret_cast<const std::uint8_t*>(base + rva);
         if (std::memcmp(actual, expected, sizeof(expected)) == 0) return true;
+        constexpr char hex[] = "0123456789ABCDEF";
         char expectedHex[128]{}, actualHex[128]{};
         for (std::size_t i = 0; i < sizeof(expected); ++i) {
-            std::snprintf(expectedHex + i * 3, sizeof(expectedHex) - i * 3, "%02X", expected[i]);
-            std::snprintf(actualHex + i * 3, sizeof(actualHex) - i * 3, "%02X", actual[i]);
+            expectedHex[i * 3] = hex[expected[i] >> 4];
+            expectedHex[i * 3 + 1] = hex[expected[i] & 0x0F];
+            expectedHex[i * 3 + 2] = ' ';
+            actualHex[i * 3] = hex[actual[i] >> 4];
+            actualHex[i * 3 + 1] = hex[actual[i] & 0x0F];
+            actualHex[i * 3 + 2] = ' ';
         }
         SHVI_LOG("coop camera: %s signature mismatch at RVA %llX expected %s got %s",
                  name, static_cast<unsigned long long>(rva), expectedHex, actualHex);
