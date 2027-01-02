@@ -1809,6 +1809,14 @@ void Bind(EngineTable& table, std::uintptr_t base, std::size_t size) {
         }
         SHVI_LOG("coop camera: %s signature mismatch at RVA %llX expected %s got %s",
                  name, static_cast<unsigned long long>(rva), expectedHex, actualHex);
+        if (sizeof(expected) == 5 && expected[0] == 0xE8 && actual[0] == 0xE8) {
+            std::int32_t displacement = 0;
+            std::memcpy(&displacement, actual + 1, sizeof(displacement));
+            const auto target = static_cast<std::int64_t>(rva) + 5 + displacement;
+            SHVI_LOG("coop camera: %s relative call target RVA %+lld (%s image)",
+                     name, static_cast<long long>(target),
+                     target >= 0 && static_cast<std::uint64_t>(target) < size ? "inside" : "outside");
+        }
         return false;
     };
     bool signaturesMatch = size >= kSceneHeadingRva + sizeof(float);

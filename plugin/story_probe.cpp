@@ -5977,11 +5977,29 @@ void run(void*) {
         };
         for (std::size_t pad = 0; pad < kControllerSlots.size(); ++pad) {
             const bool start = padConnected[pad] && (padStates[pad].Gamepad.wButtons & kXInputStart) != 0;
+            const bool startEdge = start && !prevStart[pad];
+            if (startEdge && static_cast<int>(pad) == remoteSlot) {
+                api->log("story_probe: TwinPort remote START edge received");
+            }
             const auto device = kControllerSlots[pad];
-            if (start && !prevStart[pad] && !joinPick && !legacyDemo && device != primaryPad && !device_in_use(clones, device)) {
+            const bool deviceAlreadyPlaying = startEdge && device_in_use(clones, device);
+            const bool canJoin = !joinPick && !legacyDemo && device != primaryPad && !deviceAlreadyPlaying;
+            if (startEdge && static_cast<int>(pad) == remoteSlot && !canJoin) {
+                api->log(joinPick ? "story_probe: TwinPort remote START ignored; another player is choosing"
+                                  : legacyDemo ? "story_probe: TwinPort remote START ignored during controller test"
+                                  : device == primaryPad ? "story_probe: TwinPort remote START is assigned to player 1"
+                                  : "story_probe: TwinPort remote START controller is already playing");
+            }
+            if (startEdge && canJoin) {
                 const auto slot = free_join_slot(device);
                 // The Remote client sees nothing of this window before it has joined: no choice there.
-                if (!menuAvailable || static_cast<int>(pad) == remoteSlot || secondView.bench_active()) join(pad, join_models(player)[0]);
+                if (!menuAvailable || static_cast<int>(pad) == remoteSlot || secondView.bench_active()) {
+                    if (static_cast<int>(pad) == remoteSlot && slot >= kMaxClones) {
+                        api->log("story_probe: TwinPort remote START ignored; no free player slot");
+                    } else {
+                        join(pad, join_models(player)[0]);
+                    }
+                }
                 else if (slot < kMaxClones) joinPick = JoinPick{pad, slot + 2, tNow + kJoinPickMs};
             }
             prevStart[pad] = start;
