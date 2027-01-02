@@ -26,6 +26,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 
+#[path = "coopview_frames.rs"]
+mod frame_tags;
+
 /// The first player's view: the window's.
 pub const MAIN: u8 = 0;
 /// The second player's view: the shared frame.
@@ -36,8 +39,8 @@ const NONE: u8 = u8::MAX;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The view of the frame the update thread is building, for the next flip.
 static PENDING: AtomicU8 = AtomicU8::new(NONE);
-/// The view of the frame flipped and not yet begun by the render thread.
-static BUILT: AtomicU8 = AtomicU8::new(NONE);
+/// Views of flipped frames, paired FIFO with new frames posted by the render thread.
+static BUILT: Mutex<frame_tags::FrameTags> = Mutex::new(frame_tags::FrameTags::new());
 
 /// As [`crate::reflex`]: one present is in flight, so more posted frames
 /// than this are of items that never came to the origin event.
@@ -209,7 +212,14 @@ pub fn frame_built() {
         return;
     }
     let view = PENDING.swap(NONE, Ordering::Relaxed);
-    if view != NONE && BUILT.swap(view, Ordering::Relaxed) != NONE {
+    if view == NONE {
+        return;
+    }
+    if BUILT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .built(view, POSTED)
+    {
         NOT_BEGUN.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -220,16 +230,19 @@ pub fn frame_posted(token: u64) {
     if !ACTIVE.load(Ordering::Relaxed) {
         return;
     }
-    let built = BUILT.swap(NONE, Ordering::Relaxed);
-    let view = if built == NONE || token != 0 { MAIN } else { built };
-    RENDERING.store(view, Ordering::Relaxed);
-    if token != 0 {
-        // A record shown again, with no origin event: presented as the main view.
+    let tag = BUILT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .posted(token == 0, MAIN);
+    let Some((view, tagged)) = tag else {
+        // A record shown again has no newly built frame to consume.
+        RENDERING.store(MAIN, Ordering::Relaxed);
         SHOWN_AGAIN.fetch_add(1, Ordering::Relaxed);
         return;
-    }
+    };
+    RENDERING.store(view, Ordering::Relaxed);
     let mut submitting = submitting();
-    submitting.posted.push_back((view, built != NONE));
+    submitting.posted.push_back((view, tagged));
     while submitting.posted.len() > POSTED {
         submitting.posted.pop_front();
         for entry in &mut submitting.posted {
@@ -1592,10 +1605,15 @@ mod tests {
         assert_eq!(present_view(), SECOND);
         submit_begin();
         assert_eq!(present_view(), MAIN);
-        // A record shown again is the main view; a present with no submission too.
+        // A record shown again has no submission, so no view is consumed.
+        frame_posted(7);
+        assert_eq!(present_view(), MAIN);
+        // A repeated record does not consume the next built frame's view.
         tick_view(SECOND);
         frame_built();
         frame_posted(7);
-        assert_eq!(present_view(), MAIN);
+        frame_posted(0);
+        submit_begin();
+        assert_eq!(present_view(), SECOND);
     }
 }
